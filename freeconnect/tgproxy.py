@@ -52,9 +52,12 @@ class TgProxyError(Exception):
 
 def _core():
     """Импортирует ядро по требованию: без него модуль всё равно импортируется,
-    а GUI и тесты не падают на отсутствующих зависимостях."""
-    from .tgws import config as core_config
-    from .tgws import tg_ws_proxy as core_module
+    а GUI и тесты не падают на отсутствующих зависимостях.
+
+    Источник — tgws_loader: сначала обновлённое ядро из runtime/tgws, иначе
+    вендоренная копия. Так авто-обновление ядра применяется без переустановки."""
+    from . import tgws_loader
+    core_config, core_module, _version, _path = tgws_loader.core()
     return core_config, core_module
 
 
@@ -67,10 +70,10 @@ def available() -> bool:
 
 
 def core_version() -> str:
-    """Версия вендоренного ядра (из его же `__init__.py`)."""
+    """Версия активного ядра (обновлённого из runtime/tgws или вендоренного)."""
     try:
-        from .tgws import __version__ as version
-        return str(version)
+        from . import tgws_loader
+        return str(tgws_loader.version())
     except Exception:  # noqa: BLE001
         return "unknown"
 
@@ -377,7 +380,8 @@ def _check_cf() -> tuple[bool, str]:
     разрешается ли хоть один. Домены upstream закодированы сдвигом букв — пул
     расшифровывается самим ядром, поэтому спрашиваем его, а не список из репозитория."""
     try:
-        from .tgws.balancer import balancer
+        from . import tgws_loader
+        balancer = tgws_loader.submodule("balancer").balancer
     except Exception as exc:  # noqa: BLE001
         return False, f"ядро недоступно: {exc}"
     domains = list(getattr(balancer, "domains", []) or [])

@@ -13,8 +13,17 @@ DEFAULTS: dict[str, Any] = {
     "monitor": True,        # мониторинг голоса (UDP) + доступности Discord/YouTube (TCP), авто-восстановление
     "auto_enable": True,    # включать обход сразу при запуске приложения
     "onboarded": False,     # обучение уже пройдено (иначе localStorage стирается WebView2)
-    "game_filter": False,   # покрывать игровой трафик (порты 1024-65535) — для игр
+    "game_filter": True,    # игровой фильтр: UDP 1024-65535 + ipset + STUN-фейк.
+                        # Включён по умолчанию — так же, как «Game Filter» в zapret,
+                        # иначе EU-серверы (FACEIT и любые европейские) не открываются
     "doh": False,           # DNS-over-HTTPS: шифровать DNS, обходить DNS-подмену (опция)
+    # Замена активных фейков (аналог «Replace active fakes» в zapret 1.10.4):
+    # имя файла из runtime/bin. Пусто = как в стратегии (ничего не переопределяем).
+    "fake_discord": "",     # --dpi-desync-fake-discord / --dpi-desync-fake-stun
+    "fake_game_udp": "",    # --dpi-desync-fake-unknown-udp в игровой секции
+    # Steam/Dota без обхода: трафик Valve и Akamai исключается из десинка,
+    # иначе Dota теряет связь со Steam. FACEIT не затрагивается (Hetzner/Datacamp).
+    "steam_passthrough": True,
     "voice_confirm": False, # точная проверка голоса: при генерации своих стратегий гайдить
                             # юзера подтвердить в живом Discord (ground truth, а не STUN-прокси)
     "voice_watch": False,   # эксперим.: пассивный детектор голоса через WinDivert SNIFF —

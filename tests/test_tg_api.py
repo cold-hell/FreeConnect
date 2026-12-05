@@ -115,7 +115,9 @@ class TestTgApi(unittest.TestCase):
         self.assertEqual(kwargs["fake_tls_domain"], "mask.example")
         self.assertEqual(kwargs["pool_size"], 2)
         self.assertTrue(api.cfg["tg_enabled"])
-        self.assertEqual(api.cfg["tg_core_version"], "1.11.2")
+        # версия ядра не должна быть зашита в тесте: ядро может быть обновлено
+        from freeconnect import tgproxy
+        self.assertEqual(api.cfg["tg_core_version"], tgproxy.core_version())
 
     def test_enable_remembers_actual_port_when_preferred_was_busy(self):
         api = _api(cfg={"tg_port": 1443}, tg=_FakeTg(move_to=50555))

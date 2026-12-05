@@ -4,12 +4,20 @@
 winws.exe + драйвер WinDivert выполняют сам обход DPI и ТРЕБУЮТ прав администратора.
 Движок запускает его скрыто (без окна), гарантированно останавливает чужие
 экземпляры winws и конфликтующую службу zapret перед стартом.
+
+Потокобезопасность: объект движка делят UI-поток, трей, автопоиск и авто-ремонт.
+Все операции с состоянием (_proc/_logf/current) идут под self._lock, а длинные
+операции (settle после запуска, terminate) выполняются ВНЕ блокировки, чтобы
+одна операция не подвешивала остальные. Раньше stop() из другого потока обнулял
+self._proc прямо во время ожидания в start(), и поток поиска падал с
+AttributeError: 'NoneType' object has no attribute 'poll'.
 """
 from __future__ import annotations
 
 import ctypes
 import subprocess
 import sys
+import threading
 import time
 
 from . import paths
@@ -92,19 +100,29 @@ class Engine:
     _serializable = False
 
     def __init__(self) -> None:
+        # RLock: один поток может войти повторно (is_running внутри start и т.п.)
+        self._lock = threading.RLock()
         self._proc: subprocess.Popen | None = None
         self.current: Strategy | None = None
         self._logf = None
         self._winws_log = paths.LOG_DIR / "winws.log"
 
     def is_running(self) -> bool:
-        return self._proc is not None and self._proc.poll() is None
+        with self._lock:
+            proc = self._proc
+        if proc is None:
+            return False
+        try:
+            return proc.poll() is None
+        except Exception:  # noqa: BLE001
+            return False
 
     def _winws_tail(self, n: int = 3) -> str:
         """Последние строки вывода winws — чтобы показать реальную причину падения."""
         try:
-            if self._logf:
-                self._logf.flush()
+            logf = self._logf
+            if logf:
+                logf.flush()
             data = self._winws_log.read_bytes().decode("cp866", errors="replace")
             lines = [ln.strip() for ln in data.splitlines() if ln.strip()]
             return " | ".join(lines[-n:])
@@ -115,8 +133,9 @@ class Engine:
         """winws напечатал, что WinDivert поднят и захват пошёл — можно тестировать.
         Позволяет НЕ досиживать полный settle, если стратегия применилась за <1с."""
         try:
-            if self._logf:
-                self._logf.flush()
+            logf = self._logf
+            if logf:
+                logf.flush()
             data = self._winws_log.read_bytes().decode("cp866", errors="replace").lower()
             return "windivert initialized" in data
         except Exception:
@@ -143,26 +162,36 @@ class Engine:
 
         # Пишем вывод winws в файл — раньше глушили в DEVNULL и не видели ПРИЧИНУ
         # падения («код 1»). Теперь при сбое читаем и показываем реальную ошибку.
-        self._winws_log = paths.LOG_DIR / "winws.log"
+        logf = None
         try:
             paths.ensure_dirs()
-            self._logf = open(self._winws_log, "wb")
+            logf = open(self._winws_log, "wb")
         except Exception:
-            self._logf = None
+            logf = None
 
+        proc = None
         try:
-            self._proc = subprocess.Popen(
+            proc = subprocess.Popen(
                 cmd,
                 cwd=str(paths.BIN_DIR),
-                stdout=(self._logf or subprocess.DEVNULL),
+                stdout=(logf or subprocess.DEVNULL),
                 stderr=subprocess.STDOUT,
                 startupinfo=startupinfo,
                 creationflags=CREATE_NO_WINDOW,
             )
         except Exception as e:  # noqa: BLE001
+            # лог-хэндл открыт зря — закрываем, иначе копятся дескрипторы
+            if logf is not None:
+                try:
+                    logf.close()
+                except Exception:
+                    pass
             raise EngineError(f"Не удалось запустить winws: {e}") from e
 
-        self.current = strategy
+        with self._lock:
+            self._proc = proc
+            self._logf = logf
+            self.current = strategy
 
         # Ждём инициализации, но выходим сразу в двух случаях:
         #  1) winws упал (кривая мутация завершается мгновенно) — не досиживаем settle;
@@ -170,12 +199,16 @@ class Engine:
         #     можно сразу (обычно <1с вместо глухих 4с). settle остаётся верхней
         #     границей-фолбэком, если маркера в этой версии нет.
         # Это ускоряет КАЖДУЮ проверку — и автоподбор, и генерацию — не урезая перебор.
+        # Работаем с ЛОКАЛЬНЫМ proc: параллельный stop() мог уже обнулить self._proc.
         deadline = time.perf_counter() + settle
         while time.perf_counter() < deadline:
-            if self._proc.poll() is not None:
-                code = self._proc.returncode
+            if proc.poll() is not None:
+                code = proc.returncode
                 why = self._winws_tail()
-                self.current = None
+                with self._lock:
+                    if self._proc is proc:
+                        self._proc = None
+                        self.current = None
                 raise EngineError(f"winws завершился сразу (код {code}) — {why or 'стратегия неприменима'}")
             if self._winws_ready():
                 # маленькая доводка, чтобы WinDivert успел навесить callout
@@ -183,29 +216,42 @@ class Engine:
                 break
             time.sleep(0.1)
 
-        if self._proc.poll() is not None:
-            code = self._proc.returncode
+        if proc.poll() is not None:
+            code = proc.returncode
             why = self._winws_tail()
-            self.current = None
+            with self._lock:
+                if self._proc is proc:
+                    self._proc = None
+                    self.current = None
             raise EngineError(f"winws завершился сразу (код {code}) — {why or 'стратегия неприменима'}")
 
     def stop(self) -> None:
         """Останавливает текущий процесс winws."""
-        if self._proc is not None:
-            try:
-                self._proc.terminate()
-                try:
-                    self._proc.wait(timeout=5)
-                except subprocess.TimeoutExpired:
-                    self._proc.kill()
-            except Exception:
-                pass
+        with self._lock:
+            proc = self._proc
+            logf = self._logf
             self._proc = None
-        if self._logf is not None:
+            self._logf = None
+            self.current = None
+
+        if proc is not None:
             try:
-                self._logf.close()
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    try:
+                        proc.wait(timeout=2)
+                    except subprocess.TimeoutExpired:
+                        pass
             except Exception:
                 pass
-            self._logf = None
-        self.current = None
+
+        if logf is not None:
+            try:
+                logf.close()
+            except Exception:
+                pass
+
         kill_winws()

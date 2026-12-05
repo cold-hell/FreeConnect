@@ -10,6 +10,8 @@ from PyInstaller.utils.hooks import collect_submodules
 
 datas = [
     ('ui', 'ui'),
+    # встроенный ipset для игрового фильтра (как «Update IPSet List» в zapret)
+    ('data', 'data'),
     (r'C:\FreeConnect\runtime', 'runtime'),
 ]
 

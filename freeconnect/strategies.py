@@ -99,7 +99,41 @@ class Strategy:
                   .replace("{GAME_TCP}", game_ports)
                   .replace("{GAME_UDP}", game_ports))
             out.append(a)
-        return out
+        return _apply_fake_overrides(out)
+
+
+def _apply_fake_overrides(args: list[str]) -> list[str]:
+    """Подменяет пакеты-обманки выбранными в настройках («Replace active fakes»).
+
+    Меняем ТОЛЬКО то, что человек выбрал: пустое значение = оставить как в стратегии.
+    Для игровой секции дополнительно проверяем, что это действительно игровой фильтр
+    (--filter-udp=1024-65535), иначе можно случайно подменить фейк в чужой секции.
+    """
+    try:
+        from . import fakes
+        discord_fake, game_fake = fakes.overrides()
+    except Exception:  # noqa: BLE001
+        return args
+    if not discord_fake and not game_fake:
+        return args
+
+    bin_dir = str(paths.BIN_DIR).replace("\\", "/")
+    out: list[str] = []
+    in_game_section = False
+    for a in args:
+        if a == "--new":
+            in_game_section = False
+            out.append(a)
+            continue
+        if a.startswith("--filter-udp=1024-65535") or a.startswith("--filter-tcp=1024-65535"):
+            in_game_section = True
+        if discord_fake and (a.startswith("--dpi-desync-fake-discord=")
+                             or a.startswith("--dpi-desync-fake-stun=")):
+            a = a.split("=", 1)[0] + "=" + bin_dir + "/" + discord_fake
+        elif game_fake and in_game_section and a.startswith("--dpi-desync-fake-unknown-udp="):
+            a = "--dpi-desync-fake-unknown-udp=" + bin_dir + "/" + game_fake
+        out.append(a)
+    return out
 
 
 def _sanitize_args(args: list[str]) -> list[str]:

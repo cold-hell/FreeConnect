@@ -573,3 +573,26 @@ body.frameless .splash:not(.hide) ~ .win-controls{opacity:0;pointer-events:none}
 #vpnModal .vpn-status{margin-bottom:10px}
 #vpnModal .vpn-section{margin-bottom:12px}
 #vpnModal .settings-note{margin-top:10px;padding:10px 12px}
+
+/* Иконка обновления рядом с тумблером в строке настроек */
+.row-controls{display:flex;align-items:center;gap:10px;flex:none}
+
+/* --- Строка игрового тумблера: кнопка обновления ОТДЕЛЬНО от label ----------
+   Раньше кнопка лежала внутри <label> и перекрывала тумблер: клик по иконке
+   переключал игровой фильтр, из-за чего выключить его было невозможно. */
+.toggle-row-with-btn{justify-content:flex-start;gap:12px}
+.toggle-row-with-btn .toggle-text{display:flex;flex-direction:column;gap:3px;
+  flex:1 1 auto;min-width:0;cursor:pointer}
+.toggle-row-with-btn .strat-refresh{width:30px;height:30px;flex:0 0 auto}
+.toggle-row-with-btn .switch{flex:0 0 auto;margin-left:2px}
+
+/* --- Строка настройки с выпадающим списком --- */
+.settings-row{display:flex;align-items:center;justify-content:space-between;gap:14px;
+  padding:12px 0;font-size:14px}
+.settings-row .settings-label{display:flex;flex-direction:column;gap:3px;flex:1 1 auto;min-width:0}
+.settings-row .settings-label small{font-size:11px;color:var(--txt-dim);line-height:1.4;font-weight:400}
+.select{flex:0 0 auto;max-width:200px;padding:8px 10px;border-radius:10px;
+  background:rgba(255,255,255,.05);border:1px solid var(--panel-brd);color:var(--txt);
+  font:inherit;font-size:13px;cursor:pointer;outline:none;transition:.18s}
+.select:hover,.select:focus{border-color:var(--accent)}
+.select option{background:#111726;color:var(--txt)}

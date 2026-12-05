@@ -249,10 +249,39 @@
         <span>Запускать при старте Windows</span>
         <span class="switch"><input type="checkbox" id="optAutostart"><span class="slider"></span></span>
       </label>
+      <!-- Игровой фильтр. Кнопка обновления списков стоит ОТДЕЛЬНО от <label>:
+           внутри label любой клик по ней переключал тумблер, и выключить игровой
+           фильтр было невозможно. -->
+      <div class="toggle-row toggle-row-with-btn">
+        <label class="toggle-text" for="optGameFilter">
+          <span>Покрывать игровой трафик</span>
+          <small class="toggle-sub">обход и для игр (порты 1024-65535). Включай, если играешь</small>
+        </label>
+        <button class="strat-refresh" id="btnGameUpdate" aria-label="Обновить списки"
+                title="Обновить списки подсетей для игрового обхода"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg></button>
+        <label class="switch"><input type="checkbox" id="optGameFilter"><span class="slider"></span></label>
+      </div>
+      <!-- Замена активных фейков: аналог пункта «Replace active fakes» в zapret 1.10.4.
+           Если DPI распознал конкретный пакет-обманку (симптом — пинг 5000 в Discord
+           или не открываются игры), человек меняет фейк сам, не дожидаясь обновления. -->
+      <div class="settings-row">
+        <div class="settings-label">Фейк Discord
+          <small>пакет-обманка для голоса и медиа. Скачет пинг — смени на другой</small>
+        </div>
+        <select class="select" id="selFakeDiscord"></select>
+      </div>
+      <!-- Steam/Dota без обхода: Valve и Akamai исключаются из десинка.
+           Иначе Dota теряет связь со Steam (SDR-релеи) и не грузит историю/гайды. -->
       <label class="toggle-row">
-        <span>Покрывать игровой трафик<small class="toggle-sub">обход и для игр (порты 1024-65535). Включай, если играешь</small></span>
-        <span class="switch"><input type="checkbox" id="optGameFilter"><span class="slider"></span></span>
+        <span>Steam и Dota без обхода<small class="toggle-sub">если Dota теряет связь со Steam или не грузит историю — оставь включённым; FACEIT это не затрагивает</small></span>
+        <span class="switch"><input type="checkbox" id="optSteamPassthrough" checked><span class="slider"></span></span>
       </label>
+      <div class="settings-row">
+        <div class="settings-label">Фейк игрового трафика
+          <small>подставляется в игровую секцию обхода (как в zapret)</small>
+        </div>
+        <select class="select" id="selFakeGame"></select>
+      </div>
       <label class="toggle-row">
         <span>Авто-восстановление связи<small class="toggle-sub">следит за Discord, YouTube и живостью голоса в звонке — при обрыве сам переключит стратегию</small></span>
         <span class="switch"><input type="checkbox" id="optMonitor" checked><span class="slider"></span></span>
@@ -409,6 +438,7 @@
           <div class="settings-note" id="tgDiagHint"></div>
         </div>
         <button class="btn" id="tgCoreBtn" style="width:100%;margin-top:8px">Проверить обновление ядра</button>
+        <button class="btn ghost" id="tgCoreUpdateBtn" style="width:100%;margin-top:8px">Обновить ядро</button>
         <div class="settings-note" id="tgCoreNote">Ядро обхода Telegram: <b id="tgCoreVersion">—</b></div>
       </div>
 

@@ -67,6 +67,7 @@ const MockApi = {
   async vpn_select(country){ this._vpn.selected=country==="auto"?"auto":country; return {...await this.vpn_get_state(), ok:true}; },
   // Свои сайты (мок для отладки дизайна в браузере).
   _sites:"",
+  async steam_set_enabled(v){ this._steam=!!v; return {...await this.get_settings(), ok:true}; },
   async sites_get(){ return {text:this._sites, count:this._sites.split(/[\s,]+/).filter(x=>x.trim()).length}; },
   async sites_set(text){ this._sites=(text||"").trim(); const c=this._sites.split(/[\s,]+/).filter(x=>x.trim()).length;
     return {ok:true, text:this._sites, count:c, message:"Сохранено сайтов: "+c+" (мок)"}; },
@@ -90,6 +91,8 @@ const MockApi = {
     return {...await this.tg_get_state(), ok:true, message:"Настройки сохранены (мок)"}; },
   async tg_check_core_update(){ return {...await this.tg_get_state(), ok:true,
     message:"Ядро обхода Telegram актуально (мок)"}; },
+  async tg_update_core(){ return {...await this.tg_get_state(), ok:true,
+    message:"Ядро обновлено (мок)"}; },
   async tg_diagnose(){ return {ok:true, verdict:"Соединение Telegram работает (мок)", hint:"",
     rows:[{step:"Ядро обхода", ok:true, detail:"tg-ws-proxy 1.11.2"},
           {step:"Локальный прокси", ok:true, detail:"127.0.0.1:"+this._tg.port},
@@ -522,6 +525,7 @@ async function loadSettings(){
     $("#optAutostart").checked=!!s.autostart;
     $("#optMonitor").checked=s.monitor!==false;
     if($("#optGameFilter")) $("#optGameFilter").checked=!!s.game_filter;
+    if($("#optSteamPassthrough")) $("#optSteamPassthrough").checked=(s.steam_passthrough!==false);
     if($("#optDoh")) $("#optDoh").checked=!!s.doh;
     if($("#optVoiceConfirm")) $("#optVoiceConfirm").checked=!!s.voice_confirm;
   }catch(e){}
@@ -533,6 +537,30 @@ function wireSetting(id,key){
 wireSetting("#optAutostart","autostart");
 wireSetting("#optMonitor","monitor");
 wireSetting("#optGameFilter","game_filter");
+// Steam/Dota без обхода: сохраняем и перезапускаем обход, чтобы список исключений
+// перечитался winws.
+if($("#optSteamPassthrough")) $("#optSteamPassthrough").onchange=async(e)=>{
+  try{
+    const r=await api().steam_set_enabled(e.target.checked);
+    toast(e.target.checked ? "Steam и Dota выведены из обхода" : "Steam и Dota снова под обходом", "ok");
+    if(r && r.steam_passthrough!==undefined) e.target.checked=!!r.steam_passthrough;
+  }catch(err){ toast("Не удалось переключить режим Steam","warn"); }
+};
+// Обновление ipset из репозитория zapret (аналог «Update IPSet List»).
+if($("#btnGameUpdate")) $("#btnGameUpdate").addEventListener("click",async()=>{
+  const btn=$("#btnGameUpdate"), old=btn.textContent;
+  btn.disabled=true; btn.textContent="Обновляю…";
+  try{
+    if(api().update_ipset){
+      const r=await api().update_ipset();
+      const res=(r&&r.result)||{};
+      if(res.error) toast("ipset: "+res.error, "warn");
+      else if(res.changed) toast("ipset обновлён: "+res.entries+" подсетей", "ok");
+      else toast("ipset: без изменений", "info");
+    }
+  }catch(e){ toast("ipset: не удалось обновить", "warn"); }
+  finally{ btn.disabled=false; btn.textContent=old; }
+});
 wireSetting("#optDoh","doh");
 wireSetting("#optVoiceConfirm","voice_confirm");
 // «Авто-восстановление связи» (optMonitor) теперь охватывает и живость голоса —
@@ -624,7 +652,7 @@ $("#voiceSwitchBtn").onclick=async()=>{
 $("#cancelSearchBtn").onclick=()=>{ if(api().cancel_search) api().cancel_search(); if(deepMode&&window.FX) FX.forgeStop(); if(window.Dino) Dino.stop(); overlay.classList.remove("show"); _guardKeysBriefly(800); };
 $("#pickBtn").onclick=()=>{ renderStrategyList(state.working||[]); $("#pickModal").classList.add("show"); };
 $("#closePick").onclick=()=>$("#pickModal").classList.remove("show");
-$("#settingsBtn").onclick=()=>$("#settingsModal").classList.add("show");
+$("#settingsBtn").onclick=()=>{$("#settingsModal").classList.add("show"); loadFakes();};
 $("#closeSettings").onclick=()=>$("#settingsModal").classList.remove("show");
 
 // ---------- VPN для Discord (пока КАРКАС: обработчики — заглушки/мок) ----------
@@ -958,6 +986,19 @@ $("#tgCopyBtn").onclick=async()=>{
   }catch(e){ toast("Не удалось скопировать — выдели ссылку вручную","warn"); }
 };
 // Диагностика по ступеням: ядро, локальный прокси, прямой канал, резерв Cloudflare.
+// Ручное обновление ядра Telegram (скачать и применить без переустановки).
+$("#tgCoreUpdateBtn").onclick=async()=>{
+  const btn=$("#tgCoreUpdateBtn"), old=btn.textContent;
+  btn.disabled=true; btn.textContent="Обновляю ядро…";
+  try{
+    const r=await api().tg_update_core();
+    if(r && r.ok===false){ toast(r.error||"Не удалось обновить ядро","warn"); }
+    else if(r){ toast(r.message||"Ядро обновлено","ok"); }
+    tgApplyState(r);
+  }catch(e){ toast("Не удалось обновить ядро","warn"); }
+  finally{ btn.disabled=false; btn.textContent=old; }
+};
+
 $("#tgCheckBtn").onclick=async()=>{
   const btn=$("#tgCheckBtn"), old=btn.textContent;
   btn.disabled=true; btn.textContent="Проверяю…";
@@ -1294,3 +1335,40 @@ async function realStartup(){
     mockStartup();                // браузерный превью-режим
   }
 })();
+
+// ---------- Замена активных фейков (как «Replace active fakes» в zapret) ----------
+function fillFakes(st){
+  const d=$("#selFakeDiscord"), g=$("#selFakeGame");
+  if(!d||!g) return;
+  const items=(st&&st.items)||[];
+  const fill=(sel,cur)=>{
+    sel.innerHTML="";
+    const auto=document.createElement("option");
+    auto.value=""; auto.textContent="как в стратегии";
+    sel.appendChild(auto);
+    items.forEach(it=>{
+      const o=document.createElement("option");
+      o.value=it.name; o.textContent=it.label;
+      sel.appendChild(o);
+    });
+    sel.value=cur||"";
+  };
+  fill(d, st&&st.discord);
+  fill(g, st&&st.game);
+}
+async function loadFakes(){
+  try{
+    if(window.pywebview&&window.pywebview.api&&api().fakes_get) fillFakes(await api().fakes_get());
+  }catch(e){}
+}
+async function saveFakes(){
+  try{
+    const r=await api().fakes_set($("#selFakeDiscord").value, $("#selFakeGame").value);
+    fillFakes(r);
+    toast(r&&r.restarted ? "Фейк заменён — обход перезапущен" : "Фейк сохранён", "ok");
+  }catch(e){
+    toast("Не удалось сохранить фейк", "warn");
+  }
+}
+$("#selFakeDiscord").onchange=saveFakes;
+$("#selFakeGame").onchange=saveFakes;

@@ -7,9 +7,12 @@ from freeconnect import doh
 
 
 def _resp(rcode: int, ancount: int) -> bytes:
+    """Ответ DNS с настоящей секцией вопроса (иначе парсер его не примет)."""
     tid = b"\xab\xcd"
     flags = struct.pack("!H", 0x8000 | (rcode & 0x0F))  # QR=1 + RCODE
-    return tid + flags + struct.pack("!HHHH", 1, ancount, 0, 0)
+    header = tid + flags + struct.pack("!HHHH", 1, ancount, 0, 0)
+    question = b"\x07example\x03com\x00" + struct.pack("!HH", 1, 1)
+    return header + question
 
 
 class _FakeResp:
@@ -33,14 +36,16 @@ class TestDNSWire(unittest.TestCase):
         qtype, qclass = struct.unpack("!HH", pkt[-4:])
         self.assertEqual((qtype, qclass), (1, 1))              # A, IN
 
-    def test_response_ok_true(self):
-        self.assertTrue(doh._response_ok(_resp(0, 1)))         # NOERROR + есть ответ
+    def test_valid_response_accepted(self):
+        self.assertTrue(doh._is_dns_response(_resp(0, 1)))     # NOERROR + ответ
+        # Негативные ответы — это нормальный DNS, клиент должен их получить
+        self.assertTrue(doh._is_dns_response(_resp(3, 0)))     # NXDOMAIN
+        self.assertTrue(doh._is_dns_response(_resp(0, 0)))     # пустой NOERROR
 
-    def test_response_ok_false(self):
-        self.assertFalse(doh._response_ok(_resp(3, 0)))        # NXDOMAIN
-        self.assertFalse(doh._response_ok(_resp(0, 0)))        # нет ответов
-        self.assertFalse(doh._response_ok(b""))                # пусто
-        self.assertFalse(doh._response_ok(b"\x00" * 8))        # короче заголовка
+    def test_garbage_rejected(self):
+        self.assertFalse(doh._is_dns_response(b""))            # пусто
+        self.assertFalse(doh._is_dns_response(b"\x00" * 8))    # короче заголовка
+        self.assertFalse(doh._is_dns_response(b"not-a-dns-answer"))  # не DNS
 
 
 class TestDoHForward(unittest.TestCase):

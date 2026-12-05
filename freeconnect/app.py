@@ -112,6 +112,101 @@ def _provision_missing(src: Path) -> None:
                 _log(f"provision add failed {name}: {e}")
 
 
+def _ensure_game() -> None:
+    """Готовит игровой фильтр: STUN-пакет в ACTIVE_GAME_UDP.bin и непустой ipset.
+
+    Без этого игровая секция стратегий либо не срабатывает (пустой ipset), либо
+    не помогает (QUIC-фейк вместо STUN). Проверено на zapret: помогает именно STUN.
+    """
+    try:
+        from . import game
+        st = game.ensure_all(_bundle_base() / "data", _log)
+        if st.get("fake_stun") and st.get("ipset_ready"):
+            _log("game filter готов: STUN-фейк + ipset")
+        import threading
+        threading.Thread(target=lambda: game.update_ipset(log=_log), daemon=True).start()
+    except Exception as e:  # noqa: BLE001
+        _log(f"game filter setup failed: {e}")
+
+
+def _sanitized_config(cfg: dict) -> str:
+    """Копия конфига БЕЗ секретов — её кладём в архив логов для пересылки.
+
+    В config.json лежат токен подписки, ключи серверов и секрет прокси Telegram.
+    Человек отправляет архив «другу/разработчику», поэтому секреты вырезаем.
+    """
+    import json as _json
+    secret_keys = ("vpn_config", "vpn_sub_url", "tg_secret", "vpn_hwid",
+                   "vpn_panel_announce")
+    out = dict(cfg)
+    for key in secret_keys:
+        if out.get(key):
+            out[key] = "<скрыто>"
+    return _json.dumps(out, ensure_ascii=False, indent=2)
+
+
+def _secure_secret_files() -> None:
+    r"""Закрывает config.json и custom_strategies.json от ДРУГИХ пользователей ПК.
+
+    По умолчанию C:\FreeConnect наследует ACL корня диска: любой локальный
+    пользователь может прочитать vpn_config (ключи серверов), vpn_sub_url (токен)
+    и tg_secret. Оставляем доступ только Administrators, SYSTEM и текущему
+    пользователю (чтобы приложение работало и без админа).
+    """
+    from .engine import CREATE_NO_WINDOW, is_admin
+    if not is_admin():
+        return
+    targets = []
+    try:
+        targets.append(paths.CONFIG_PATH)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        from .custom import CUSTOM_PATH
+        targets.append(CUSTOM_PATH)
+    except Exception:  # noqa: BLE001
+        pass
+    user = os.environ.get("USERNAME", "")
+    for path in targets:
+        try:
+            if not Path(path).is_file():
+                continue
+        except Exception:  # noqa: BLE001
+            continue
+        args = ["icacls", str(path), "/inheritance:r",
+                "/grant:r", "*S-1-5-32-544:F",   # BUILTIN\Administrators (SID, не зависит от языка)
+                "*S-1-5-18:F"]                    # NT AUTHORITY\SYSTEM
+        if user:
+            args.append(f"{user}:F")
+        try:
+            subprocess.run(args, capture_output=True, timeout=15,
+                           creationflags=CREATE_NO_WINDOW)
+        except Exception as e:  # noqa: BLE001
+            _log(f"acl: не удалось защитить {Path(path).name}: {e}")
+
+
+def _recover_doh_dns() -> None:
+    """Если прошлая сессия оставила DNS адаптера на 127.0.0.1 (DoH умер/убили),
+    возвращаем прежние серверы. Иначе у человека «нет интернета» без объяснений."""
+    try:
+        from . import doh
+        if doh.DoHManager(_log).recover_stale():
+            _log("doh: DNS восстановлен после аварийного завершения")
+    except Exception as e:  # noqa: BLE001
+        _log(f"doh: восстановление DNS не удалось: {e}")
+
+
+def _ensure_steam() -> None:
+    """Приводит исключения Valve/Akamai в соответствие с настройкой."""
+    try:
+        from . import steam
+        n = steam.ensure(log=_log)
+        if n:
+            _log(f"steam: режим «без обхода» применён ({n} диапазонов)")
+    except Exception as e:  # noqa: BLE001
+        _log(f"steam: не удалось применить исключения: {e}")
+
+
 def _sanitize_lists() -> None:
     """Снимает UTF-8 BOM с файлов списков: winws читает BOM как битую первую
     строку («bad ip or subnet»), из-за чего, напр., ipset-all.txt грузится пустым."""
@@ -197,6 +292,16 @@ def _pick_switch_candidate(working: list[dict], current: str | None) -> str | No
                 return cand
         return None
     return caps[0]
+
+
+def _game_status() -> dict:
+    """Состояние игрового фильтра для интерфейса."""
+    try:
+        from . import game
+        return game.status()
+    except Exception as e:  # noqa: BLE001
+        return {"fake_stun": False, "entries": 0, "ipset_ready": False,
+                "updated": "", "error": str(e)}
 
 
 def _score_to_item(sc: StrategyScore) -> dict:
@@ -467,7 +572,6 @@ class Api:
                 paths.LOG_DIR / "winws.log",
                 paths.LOG_DIR / "singbox.log",     # ошибки туннеля VPN (без них VPN не разобрать)
                 paths.RUNTIME_DIR / "singbox.json",  # какой именно конфиг подняли
-                paths.CONFIG_PATH,
             ]
             try:
                 from .custom import CUSTOM_PATH
@@ -476,6 +580,8 @@ class Api:
                 pass
             with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
                 z.writestr("info.txt", "\n".join(info))
+                # конфиг — БЕЗ секретов (токен подписки, ключи серверов, tg_secret)
+                z.writestr("config.json", _sanitized_config(self.cfg))
                 for f in files:
                     try:
                         if f.is_file():
@@ -556,6 +662,18 @@ class Api:
                 res = self.vpn_set_enabled(True)
                 if not res.get("ok"):
                     _log(f"autoconnect vpn: {res.get('error', 'не поднялся')}")
+            # Обход Telegram: сначала обновляем ЯДРО (при запуске, а не в фоне посреди
+            # работы), затем поднимаем прокси — чтобы стартовало уже свежее ядро.
+            if self.cfg.get("tg_enabled"):
+                try:
+                    from . import tgws_update
+                    up = tgws_update.auto_update(log=_log)
+                    if up.get("updated"):
+                        _log(f"autoconnect tg: ядро обновлено до {up.get('local')}")
+                    elif up.get("error"):
+                        _log(f"autoconnect tg: ядро не обновлено — {up.get('error')}")
+                except Exception as e:  # noqa: BLE001
+                    _log(f"autoconnect tg: авто-обновление ядра сорвалось: {e}")
             # Обход Telegram: поднимаем прокси при старте, если пользователь его не выключал.
             if self.cfg.get("tg_enabled") and self.tgproxy.available():
                 _log("autoconnect: восстанавливаю прокси Telegram")
@@ -765,20 +883,52 @@ class Api:
         self._push("onExternalState", self._state())
 
     def _tray_quit(self) -> None:
+        """Выход из трея: сначала быстро гасим обход, остальное — с лимитом времени.
+
+        Раньше здесь последовательно шли остановка мониторов, возврат DNS (DoH),
+        sing-box и Telegram-прокси — в сумме это давало 15-20 секунд «зависания».
+        Теперь winws убивается сразу (обход не остаётся сиротой), а остальное
+        выполняется с общим лимитом, чтобы выход был мгновенным.
+        """
         self._really_quit = True
+        self._stop_engine_watch()
         try:
-            self._stop_monitors()
-            self._stop_doh()   # синхронно: вернуть DNS адаптера ДО выхода
-            self.engine.stop()
-            self.singbox.stop()  # снять TUN и маршруты VPN, не осиротить туннель
-            self.tgproxy.stop()  # закрыть локальный прокси Telegram
-        except Exception:
+            self.hide_to_tray()
+        except Exception:  # noqa: BLE001
             pass
         if self.tray:
-            self.tray.stop()
+            try:
+                self.tray.stop()
+            except Exception:  # noqa: BLE001
+                pass
+        # 1) самое важное и быстрое — снять обход
+        try:
+            self.engine.stop()
+        except Exception as e:  # noqa: BLE001
+            _log(f"quit: engine.stop error: {e}")
+
+        # 2) остальное — в фоне, с дедлайном
+        def _cleanup() -> None:
+            deadline = time.time() + 6.0
+            steps = (("monitors", self._stop_monitors),
+                     ("doh", self._stop_doh),
+                     ("singbox", self.singbox.stop),
+                     ("tgproxy", self.tgproxy.stop))
+            for name, fn in steps:
+                if time.time() > deadline:
+                    _log(f"quit: таймаут, пропускаю {name}")
+                    break
+                try:
+                    fn()
+                except Exception as e:  # noqa: BLE001
+                    _log(f"quit: {name} error: {e}")
+
+        th = threading.Thread(target=_cleanup, daemon=True)
+        th.start()
+        th.join(timeout=6.0)
         try:
             (self._win or self._window()).destroy()
-        except Exception:
+        except Exception:  # noqa: BLE001
             pass
 
     def on_closing(self):
@@ -806,10 +956,61 @@ class Api:
             "monitor": self.cfg.get("monitor", True),
             "auto_enable": self.cfg.get("auto_enable", True),
             "game_filter": self.cfg.get("game_filter", False),
+            "game_status": _game_status(),
             "doh": self.cfg.get("doh", False),
             "voice_confirm": self.cfg.get("voice_confirm", False),
             "voice_watch": self.cfg.get("voice_watch", False),
+            "steam_passthrough": self.cfg.get("steam_passthrough", True),
         }
+
+    def fakes_get(self) -> dict:
+        """Список доступных пакетов-обманок и текущий выбор (для настроек)."""
+        try:
+            from . import fakes
+            return fakes.state()
+        except Exception as e:  # noqa: BLE001
+            _log(f"fakes_get error: {e}")
+            return {"discord": "", "game": "", "items": []}
+
+    def fakes_set(self, discord: str = "", game: str = "") -> dict:
+        """Меняет активные фейки. Если обход включён — перезапускает winws, чтобы
+        новый пакет-обманка применился сразу (как «Replace active fakes» в zapret)."""
+        try:
+            from . import fakes
+            state = fakes.save(discord, game)
+        except Exception as e:  # noqa: BLE001
+            _log(f"fakes_set error: {e}")
+            return {"discord": "", "game": "", "items": [], "error": str(e)}
+        restarted = False
+        if self.enabled:
+            restarted = self.enable().get("enabled", False)
+        _log(f"fakes: discord={state.get('discord') or 'как в стратегии'} "
+             f"game={state.get('game') or 'как в стратегии'} restarted={restarted}")
+        return {**state, "restarted": restarted}
+
+    def update_ipset(self) -> dict:
+        """Кнопка «Обновить списки»: тянет свежий ipset из репозитория zapret."""
+        try:
+            from . import game
+            res = game.update_ipset(log=_log, force=True)
+        except Exception as e:  # noqa: BLE001
+            res = {"changed": False, "entries": 0, "error": str(e), "skipped": False}
+        return {"result": res, "settings": self.get_settings()}
+
+    def steam_set_enabled(self, enabled: bool = True) -> dict:
+        """Включает/выключает режим «Steam/Dota без обхода» и перезапускает winws."""
+        try:
+            from . import steam
+            steam.apply(bool(enabled), log=_log)
+            self.cfg[steam.SETTING] = bool(enabled)
+            config.save(self.cfg)
+        except Exception as e:  # noqa: BLE001
+            _log(f"steam: переключение не удалось: {e}")
+            return {**self.get_settings(), "ok": False, "error": str(e)}
+        if self.enabled:
+            self.enable()   # перечитать ipset-exclude
+        _log(f"steam: режим «без обхода» = {bool(enabled)}")
+        return {**self.get_settings(), "ok": True}
 
     def set_setting(self, key: str, value) -> dict:
         if key not in ("autostart", "monitor", "auto_enable", "game_filter", "doh",
@@ -1507,6 +1708,47 @@ class Api:
             return {**res, "message": (res.get("message", "") + " Настройки применены.").strip()}
         return {**self.tg_get_state(), "ok": True, "message": "Настройки сохранены"}
 
+    def tg_update_core(self) -> dict:
+        """Кнопка «Обновить ядро»: скачивает свежее ядро и применяет без переустановки.
+
+        Если прокси Telegram работает — перезапускаем его на новом ядре, чтобы
+        человек сразу увидел эффект.
+        """
+        from . import tgws_update
+        before = tgws_update.tgproxy.core_version()
+        info = tgws_update.check()
+        if info.get("error"):
+            _log(f"tg update core: проверка не удалась: {info['error']}")
+            return {**self.tg_get_state(), "ok": False,
+                    "error": f"Проверить не удалось: {info['error']}"}
+        if not info.get("available"):
+            self.cfg["tg_core_latest"] = info.get("latest", "")
+            self.cfg["tg_core_checked_at"] = time.time()
+            config.save(self.cfg)
+            return {**self.tg_get_state(), "ok": True,
+                    "message": f"Ядро уже актуально ({before})"}
+        _log(f"tg update core: ставим {info.get('latest')} (было {before})")
+        res = tgws_update.install(info.get("tag") or "", log=_log)
+        if not res.get("ok"):
+            return {**self.tg_get_state(), "ok": False,
+                    "error": f"Обновить не удалось: {res.get('error')}"}
+        self.cfg["tg_core_version"] = res.get("version") or before
+        self.cfg["tg_core_latest"] = info.get("latest", "")
+        self.cfg["tg_core_checked_at"] = time.time()
+        config.save(self.cfg)
+        restarted = False
+        if self.tgproxy.is_running():
+            try:
+                self.tg_set_enabled(False)
+                restarted = bool(self.tg_set_enabled(True).get("ok"))
+            except Exception as e:  # noqa: BLE001
+                _log(f"tg update core: прокси не перезапустился: {e}")
+        message = f"Ядро обновлено: {before} → {self.cfg['tg_core_version']}"
+        if restarted:
+            message += " (прокси перезапущен)"
+        _log("tg update core: " + message)
+        return {**self.tg_get_state(), "ok": True, "message": message}
+
     def tg_check_core_update(self) -> dict:
         """Ручная проверка: не вышло ли у ядра обхода Telegram новой версии."""
         try:
@@ -1572,6 +1814,71 @@ class Api:
         if self.tray:
             self.tray.set_active(False)
         return self._state()
+
+    def _start_engine_watch(self) -> None:
+        """Сторож winws: если обход «включён», а процесса нет — поднимаем и честно
+        сообщаем состояние.
+
+        Раньше никто не смотрел на процесс: winws мог умереть (конфликт WinDivert,
+        чужая программа, сбой драйвера), а приложение продолжало показывать
+        «включено» — человек оставался без обхода и без объяснения.
+        """
+        th = getattr(self, "_engine_watch_thread", None)
+        if th is not None and th.is_alive():
+            return
+        # Переиспользуем существующий Event: повторный запуск сторожа не должен
+        # терять прежний (иначе старый цикл не остановить).
+        stop = getattr(self, "_engine_watch_stop", None)
+        if stop is None:
+            stop = threading.Event()
+        self._engine_watch_stop = stop
+
+        def loop() -> None:
+            fails = 0
+            last_try = 0.0
+            while not self._engine_watch_stop.wait(5.0):
+                try:
+                    if not self.enabled or self._searching:
+                        fails = 0
+                        continue
+                    if self.engine.is_running():
+                        fails = 0
+                        continue
+                    now = time.time()
+                    if now - last_try < 20.0:      # не чаще раза в 20 секунд
+                        continue
+                    last_try = now
+                    _log("watchdog: winws не работает, хотя обход включён — перезапускаю")
+                    self.enable()
+                    if self.engine.is_running():
+                        _log("watchdog: обход восстановлен")
+                        fails = 0
+                        self._push("onExternalState", self._state())
+                        continue
+                    fails += 1
+                    if fails >= 3:
+                        self.enabled = False
+                        _log("watchdog: 3 неудачных перезапуска — помечаю обход выключенным")
+                        self._push("onError", "Обход остановился и не поднимается. "
+                                              "Проверь права администратора и выбранную стратегию.")
+                        self._push("onExternalState", self._state())
+                        if self.tray:
+                            try:
+                                self.tray.set_active(False)
+                            except Exception:  # noqa: BLE001
+                                pass
+                except Exception as e:  # noqa: BLE001
+                    _log(f"watchdog: ошибка проверки движка: {e}")
+
+        self._engine_watch_thread = threading.Thread(target=loop, daemon=True,
+                                                     name="engine-watch")
+        self._engine_watch_thread.start()
+        _log("watchdog: сторож winws запущен")
+
+    def _stop_engine_watch(self) -> None:
+        stop = getattr(self, "_engine_watch_stop", None)
+        if stop is not None:
+            stop.set()
 
     def pick_strategy(self, name: str) -> dict:
         self.strategy_name = name
@@ -2228,6 +2535,8 @@ def run(argv: list[str] | None = None) -> None:
         pass
     _log(f"=== run start (v{__version__}, args={args}) ===")
     _provision_runtime()  # первый запуск .exe: развернуть рантайм в ASCII-путь
+    _ensure_game()        # игровой фильтр: STUN-фейк + список ipset (как в zapret)
+    _ensure_steam()       # Steam/Dota: исключить Valve/Akamai из обхода
     _sanitize_lists()     # снять BOM со списков (иначе winws не грузит ipset)
 
     # Страховка: без WebView2 Runtime окно не создастся. Проверяем/ставим ДО окна.
@@ -2287,13 +2596,21 @@ def run(argv: list[str] | None = None) -> None:
     # постоянная папка вызывала зависание init (блокировка от прошлого запуска).
     # Колбэк готовности передаём ВСЕГДА — чтобы в лог попадала метка «GUI READY»
     # (диагностика: поднялся ли вообще WebView2-мост).
+    _recover_doh_dns()           # вернуть DNS, если прошлый запуск оставил DoH-адрес
+    try:
+        _secure_secret_files()   # config.json/custom_strategies.json — только для своих
+    except Exception as e:  # noqa: BLE001
+        _log(f"acl: {e}")
+    api._start_engine_watch()    # следить, что winws жив, пока обход «включён»
     webview.start(api.on_gui_ready)
     _log("=== webview.start returned (exit) ===")
     # Страховка на любой путь выхода (в т.ч. закрытие окна без трея): не осиротить
     # VPN-туннель — снять TUN и маршруты sing-box.
     try:
+        api._stop_engine_watch()
         api.singbox.stop()
         api.tgproxy.stop()
+        api.engine.stop()   # winws не должен остаться сиротой ни на одном пути выхода
     except Exception:
         pass
 
