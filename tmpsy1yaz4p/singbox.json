@@ -1,0 +1,11 @@
+{
+  "outbounds": [
+    {
+      "type": "hysteria2",
+      "tag": "vpn"
+    }
+  ],
+  "route": {
+    "final": "direct"
+  }
+}
