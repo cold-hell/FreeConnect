@@ -69,6 +69,7 @@ const MockApi = {
   _sites:"",
   async steam_set_enabled(v){ this._steam=!!v; return {...await this.get_settings(), ok:true}; },
   async set_youtube_ws(m){ this._ytws=m; return {...await this.get_settings(), ok:true, youtube_ws:m}; },
+  async set_ipset_mode(m){ this._ipset=m; return {...await this.get_settings(), ok:true, ipset_mode:m}; },
   async sites_get(){ return {text:this._sites, count:this._sites.split(/[\s,]+/).filter(x=>x.trim()).length}; },
   async sites_set(text){ this._sites=(text||"").trim(); const c=this._sites.split(/[\s,]+/).filter(x=>x.trim()).length;
     return {ok:true, text:this._sites, count:c, message:"Сохранено сайтов: "+c+" (мок)"}; },
@@ -528,6 +529,7 @@ async function loadSettings(){
     if($("#optGameFilter")) $("#optGameFilter").checked=!!s.game_filter;
     if($("#optSteamPassthrough")) $("#optSteamPassthrough").checked=(s.steam_passthrough!==false);
     if($("#selYoutubeWs")) $("#selYoutubeWs").value=s.youtube_ws||"ws-disorder";
+    if($("#selIpsetMode")) $("#selIpsetMode").value=s.ipset_mode||"loaded";
     if($("#optDoh")) $("#optDoh").checked=!!s.doh;
     if($("#optVoiceConfirm")) $("#optVoiceConfirm").checked=!!s.voice_confirm;
   }catch(e){}
@@ -541,6 +543,13 @@ wireSetting("#optMonitor","monitor");
 wireSetting("#optGameFilter","game_filter");
 // Steam/Dota без обхода: сохраняем и перезапускаем обход, чтобы список исключений
 // перечитался winws.
+if($("#selIpsetMode")) $("#selIpsetMode").onchange=async(e)=>{
+  try{
+    const r=await api().set_ipset_mode(e.target.value);
+    if(r && r.ok===false){ toast(r.error||"Не удалось переключить IPSet","warn"); }
+    else { toast("IPSet-фильтр: "+e.target.value, "ok"); }
+  }catch(err){ toast("Не удалось переключить IPSet","warn"); }
+};
 if($("#selYoutubeWs")) $("#selYoutubeWs").onchange=async(e)=>{
   try{
     const r=await api().set_youtube_ws(e.target.value);

@@ -988,6 +988,7 @@ class Api:
             "monitor": self.cfg.get("monitor", True),
             "auto_enable": self.cfg.get("auto_enable", True),
             "game_filter": self.cfg.get("game_filter", False),
+            "ipset_mode": self.cfg.get("ipset_mode", "loaded"),
             "game_status": _game_status(),
             "doh": self.cfg.get("doh", False),
             "voice_confirm": self.cfg.get("voice_confirm", False),
@@ -1044,6 +1045,24 @@ class Api:
             self.enable()   # перечитать ipset-exclude
         _log(f"steam: режим «без обхода» = {bool(enabled)}")
         return {**self.get_settings(), "ok": True}
+
+    def set_ipset_mode(self, mode: str = "loaded") -> dict:
+        """Режим IPSet-фильтра: loaded / none / any (как zapret service.bat → IPSet Filter)."""
+        try:
+            from . import game
+            mode = str(mode or "loaded")
+            if mode not in game.IPSET_MODES:
+                return {"ok": False, "error": f"неизвестный режим: {mode}"}
+            self.cfg["ipset_mode"] = mode
+            config.save(self.cfg)
+            game.apply_ipset_mode(mode, _bundle_base() / "data", _log)
+            if self.enabled:
+                self.enable()          # winws2 перечитает ipset-all.txt
+            _log(f"ipset_mode -> {mode}")
+            return {**self.get_settings(), "ok": True, "message": f"IPSet: {mode}"}
+        except Exception as e:  # noqa: BLE001
+            _log(f"ipset_mode error: {e}")
+            return {"ok": False, "error": str(e)}
 
     def set_youtube_ws(self, mode: str = "ws-disorder") -> dict:
         """Переключает режим YouTube WS (профиль wssize для googlevideo)."""

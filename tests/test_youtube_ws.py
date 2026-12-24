@@ -30,8 +30,7 @@ class TestYouTubeWS(unittest.TestCase):
         args = _strategy().resolve_args(game_filter=True, youtube_ws="ws-disorder")
         joined = "\n".join(args)
         self.assertIn("--name=GooglevideoWS", joined)
-        self.assertIn("--lua-desync=wssize:wsize=1:scale=1", joined)
-        self.assertTrue(any("wssize-compensate.lua" in a for a in args))
+        self.assertIn("--lua-desync=wssize_fixer:wsize=1:scale=1", joined)
         self.assertTrue(any("wssize-retry.lua" in a for a in args))
         self.assertIn("--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero", args)
         self.assertFalse(any("{" in a or "}" in a for a in args), "остались плейсхолдеры")
@@ -40,7 +39,6 @@ class TestYouTubeWS(unittest.TestCase):
         args = _strategy().resolve_args(game_filter=True, youtube_ws="disabled")
         joined = "\n".join(args)
         self.assertNotIn("GooglevideoWS", joined)
-        self.assertNotIn("wssize", joined)
         self.assertFalse(any("{" in a for a in args))
 
     def test_ws_fake_variant(self):

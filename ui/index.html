@@ -261,6 +261,19 @@
                 title="Обновить списки подсетей для игрового обхода"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg></button>
         <label class="switch"><input type="checkbox" id="optGameFilter"><span class="slider"></span></label>
       </div>
+      <!-- IPSet-фильтр (zapret 2.0.0): loaded / none / any — как service.bat → IPSet Filter.
+           none помогает, если игры/приложения ломаются с игровым фильтром;
+           any — «обход всех IP» (временно, может ломать сайты). -->
+      <div class="settings-row">
+        <div class="settings-label">IPSet-фильтр
+          <small>loaded — по списку; none — не трогать IP (если игры ломаются); any — все IP (временно)</small>
+        </div>
+        <select class="select" id="selIpsetMode">
+          <option value="loaded">loaded</option>
+          <option value="none">none</option>
+          <option value="any">any</option>
+        </select>
+      </div>
       <!-- Замена активных фейков: аналог пункта «Replace active fakes» в zapret 1.10.4.
            Если DPI распознал конкретный пакет-обманку (симптом — пинг 5000 в Discord
            или не открываются игры), человек меняет фейк сам, не дожидаясь обновления. -->

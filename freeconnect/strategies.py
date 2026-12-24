@@ -140,16 +140,16 @@ def youtube_ws_tokens(mode: str, lua_dir: str) -> tuple[list[str], list[str]]:
         mode = DEFAULT_YOUTUBE_WS
     if mode == "disabled":
         return [], []
+    # main после 2.0.0 (zapret2 v1.0.9): wssize_fixer вместо wssize-compensate.lua
     options = ["--wf-tcp-empty=1", "--ipcache-hostname=1",
-               f"--lua-init=@{lua_dir}/wssize-compensate.lua",
                f"--lua-init=@{lua_dir}/wssize-retry.lua"]
     options += _YT_WS_EXTRA.get(mode, [])
     profile = [
         "--name=GooglevideoWS", "--filter-tcp=443",
         "--hostlist-domains=googlevideo.com", "--payload=all",
-        "--in-range=-s1", "--lua-desync=wssize_first_retry",
-        "--lua-desync=wssize_compensate", "--in-range=x",
-        "--lua-desync=wssize:wsize=1:scale=1", "--payload=tls_client_hello",
+        "--lua-desync=wssize_first_retry",
+        "--lua-desync=wssize_fixer:wsize=1:scale=1",
+        "--payload=tls_client_hello",
     ] + list(_YT_WS_ACTIONS.get(mode, [])) + ["--new"]
     return options, profile
 

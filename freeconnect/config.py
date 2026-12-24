@@ -13,6 +13,9 @@ DEFAULTS: dict[str, Any] = {
     "monitor": True,        # мониторинг голоса (UDP) + доступности Discord/YouTube (TCP), авто-восстановление
     "auto_enable": True,    # включать обход сразу при запуске приложения
     "onboarded": False,     # обучение уже пройдено (иначе localStorage стирается WebView2)
+    # IPSet-фильтр (zapret 2.0.0): loaded — по списку; none — не трогать IP;
+    # any — обходить все IP (может ломать сайты, включать временно)
+    "ipset_mode": "loaded",
     "game_filter": True,    # игровой фильтр: UDP 1024-65535 + ipset + STUN-фейк.
                         # Включён по умолчанию — так же, как «Game Filter» в zapret,
                         # иначе EU-серверы (FACEIT и любые европейские) не открываются

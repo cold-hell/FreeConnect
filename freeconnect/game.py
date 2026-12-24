@@ -86,6 +86,81 @@ def ipset_path() -> Path:
     return paths.LISTS_DIR / "ipset-all.txt"
 
 
+# Режимы IPSet-фильтра (service.bat → IPSet Filter):
+#   loaded — проверять IP по списку ipset-all.txt (обычный режим);
+#   none   — одна заглушка TEST-NET: ни один IP не попадает под фильтр;
+#   any    — пустой файл: под фильтр попадает ЛЮБОЙ IP (может ломать сайты).
+IPSET_MODES = ("loaded", "none", "any")
+IPSET_NONE_LINE = "203.0.113.113/32"
+
+
+def backup_path() -> Path:
+    return paths.LISTS_DIR / "ipset-all.txt.backup"
+
+
+def ipset_mode() -> str:
+    try:
+        from . import config
+        m = str(config.load().get("ipset_mode") or "loaded")
+    except Exception:  # noqa: BLE001
+        m = "loaded"
+    return m if m in IPSET_MODES else "loaded"
+
+
+def _count_text(text: str) -> int:
+    return sum(1 for line in text.splitlines()
+               if line.strip() and not line.strip().startswith("#")
+               and _valid(line.strip()))
+
+
+def _write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(text, encoding="utf-8", newline="\n")
+    tmp.replace(path)
+
+
+def apply_ipset_mode(mode: str | None = None, bundle_dir: Path | None = None, log=None) -> str:
+    """Применяет режим IPSet-фильтра к lists/ipset-all.txt.
+
+    Полный список всегда сохраняем в ipset-all.txt.backup — чтобы вернуться в loaded.
+    """
+    m = mode if mode in IPSET_MODES else ipset_mode()
+    if m == "loaded":
+        b = backup_path()
+        try:
+            if b.is_file():
+                txt = b.read_text(encoding="utf-8", errors="replace")
+                if _count_text(txt) >= MIN_ENTRIES:
+                    _write_text(ipset_path(), txt)
+                    return m
+        except OSError:
+            pass
+        ensure_ipset(bundle_dir, log)
+        return m
+
+    # none / any: сначала сохраняем полный список, чтобы было что вернуть
+    try:
+        if backup_path().is_file():
+            cur = backup_path().read_text(encoding="utf-8", errors="replace")
+        else:
+            cur = ""
+    except OSError:
+        cur = ""
+    if _count_text(cur) < MIN_ENTRIES and count_entries() >= MIN_ENTRIES:
+        try:
+            backup_path().write_bytes(ipset_path().read_bytes())
+        except OSError:
+            pass
+    if m == "none":
+        _write_text(ipset_path(), IPSET_NONE_LINE + "\n")
+    else:
+        _write_text(ipset_path(), "")
+    if log:
+        log(f"game: IPSet-фильтр -> {m}")
+    return m
+
+
 def _meta_path() -> Path:
     return paths.LISTS_DIR / META_NAME
 
@@ -113,9 +188,7 @@ def count_entries() -> int:
         text = ipset_path().read_text(encoding="utf-8", errors="replace")
     except OSError:
         return 0
-    return sum(1 for line in text.splitlines()
-               if line.strip() and not line.strip().startswith("#")
-               and _valid(line.strip()))
+    return _count_text(text)
 
 
 def _valid(line: str) -> bool:
@@ -138,10 +211,16 @@ def _write_ipset(entries: list[str]) -> None:
     tmp = p.with_suffix(".tmp")
     tmp.write_text("\n".join(header + entries) + "\n", encoding="utf-8", newline="\n")
     tmp.replace(p)
+    try:                       # эталон для режима loaded — держим в .backup
+        backup_path().write_bytes(p.read_bytes())
+    except OSError:
+        pass
 
 
 def ensure_ipset(bundle_dir: Path | None = None, log=None) -> int:
     """Если списка нет — кладём встроенный. Возвращает число подсетей."""
+    if ipset_mode() != "loaded":
+        return count_entries()        # none/any: список намеренно «пустой»
     if count_entries() >= MIN_ENTRIES:
         return count_entries()
     src = (bundle_dir or (paths.APP_HOME / "data")) / "ipset-all.txt"
@@ -188,6 +267,9 @@ def update_ipset(log=None, force: bool = False, timeout: float = 30.0) -> dict:
             except Exception:  # noqa: BLE001
                 pass
 
+    if ipset_mode() != "loaded":
+        return {"skipped": True, "changed": False, "entries": count_entries(),
+                "error": ""}
     if not force:
         age_h = (time.time() - last_check()) / 3600.0
         if age_h < UPDATE_INTERVAL_H:
@@ -235,6 +317,7 @@ def status() -> dict:
         "fake_size": len(fake_data),
         "entries": count_entries(),
         "ipset_ready": count_entries() >= MIN_ENTRIES,
+        "ipset_mode": ipset_mode(),
         "updated": time.strftime("%d.%m.%Y", time.localtime(ts)) if ts else "",
     }
 
@@ -245,8 +328,11 @@ def ensure_all(bundle_dir: Path | None = None, log=None) -> dict:
     В zapret 2.0.0 игровой фейк выбирается в настройках «Фейк игрового трафика»
     (он кладётся в ACTIVE_GAME_UDP.bin) — здесь его НЕ перетираем.
     """
-    ensure_ipset(bundle_dir, log)
+    if ipset_mode() == "loaded":
+        ensure_ipset(bundle_dir, log)
+    else:
+        apply_ipset_mode(None, bundle_dir, log)
     st = status()
     if log:
-        log(f"game: ipset={st['entries']} подсетей")
+        log(f"game: ipset={st['entries']} подсетей, режим={st.get('ipset_mode')}")
     return st
