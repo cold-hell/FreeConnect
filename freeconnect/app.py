@@ -121,8 +121,8 @@ def _ensure_game() -> None:
     try:
         from . import game
         st = game.ensure_all(_bundle_base() / "data", _log)
-        if st.get("fake_stun") and st.get("ipset_ready"):
-            _log("game filter готов: STUN-фейк + ipset")
+        if st.get("ipset_ready"):
+            _log(f"game filter готов: ipset {st.get('entries')} подсетей")
         import threading
         threading.Thread(target=lambda: game.update_ipset(log=_log), daemon=True).start()
     except Exception as e:  # noqa: BLE001
@@ -459,6 +459,26 @@ class Api:
         """Живая метка со стороны JS — сразу пишем в debug.log (не ждём конца)."""
         _log("JS: " + str(msg))
 
+    def _migrate_zapret2(self) -> None:
+        """После перехода на zapret 2.0.0 чистит список рабочих стратегий:
+        убирает названия, которых больше нет (например старые свои FreeConnect #N,
+        сделанные под winws 1.x), и при необходимости выбирает FAKE TLS AUTO."""
+        try:
+            from . import strategies as _st
+            if not _st.is_zapret2():
+                return
+            valid = {s.name for s in _st.load_strategies(include_custom=True)}
+            before = len(self.working)
+            self.working = [w for w in self.working if w.get("name") in valid]
+            if self.strategy_name not in valid:
+                self.strategy_name = ("FAKE TLS AUTO" if "FAKE TLS AUTO" in valid
+                                      else (sorted(valid)[0] if valid else None))
+            self._save()
+            _log(f"migrate zapret2: working {before} -> {len(self.working)}, "
+                 f"strategy={self.strategy_name}")
+        except Exception as e:  # noqa: BLE001
+            _log(f"migrate zapret2 failed: {e}")
+
     def _find_strategy(self, name: str) -> Strategy | None:
         for s in load_strategies():
             if s.name == name:
@@ -502,6 +522,8 @@ class Api:
             from .custom import load_custom
             names = {w["name"] for w in working}
             for s in load_custom():
+                if any(a.startswith("--dpi-desync=") for a in s.args):
+                    continue        # стратегия старого формата (winws 1.x) — несовместима
                 if s.name not in names:
                     working.append({"id": s.name, "name": s.name, "discord": 3,
                                     "youtube": 3, "latency": None, "working": True, "custom": True})
@@ -713,6 +735,16 @@ class Api:
     def _bg_update_strategies(self) -> None:
         try:
             from . import strategy_update
+            # Стратегии формата zapret 2.0.0 (winws2) парсер 1.10.4 не понимает:
+            # пока нет поддержки нового формата — автообновление пропускаем.
+            try:
+                import json as _json
+                _fmt = _json.loads(paths.STRATEGIES_JSON.read_text(encoding="utf-8")).get("format")
+            except Exception:  # noqa: BLE001
+                _fmt = ""
+            if _fmt == "zapret2":
+                _log("strategy update: пропуск (стратегии zapret2)")
+                return
             n, err = strategy_update.maybe_update()
             _log(f"strategy update (bg): обновлено={n} err={err!r}")
         except Exception as e:  # noqa: BLE001
@@ -961,6 +993,7 @@ class Api:
             "voice_confirm": self.cfg.get("voice_confirm", False),
             "voice_watch": self.cfg.get("voice_watch", False),
             "steam_passthrough": self.cfg.get("steam_passthrough", True),
+            "youtube_ws": self.cfg.get("youtube_ws", "ws-disorder"),
         }
 
     def fakes_get(self) -> dict:
@@ -1011,6 +1044,24 @@ class Api:
             self.enable()   # перечитать ipset-exclude
         _log(f"steam: режим «без обхода» = {bool(enabled)}")
         return {**self.get_settings(), "ok": True}
+
+    def set_youtube_ws(self, mode: str = "ws-disorder") -> dict:
+        """Переключает режим YouTube WS (профиль wssize для googlevideo)."""
+        try:
+            from .strategies import YOUTUBE_WS_MODES, DEFAULT_YOUTUBE_WS
+            mode = str(mode or DEFAULT_YOUTUBE_WS)
+            if mode not in YOUTUBE_WS_MODES:
+                return {"ok": False, "error": f"неизвестный режим: {mode}",
+                        "youtube_ws": self.cfg.get("youtube_ws", DEFAULT_YOUTUBE_WS)}
+            self.cfg["youtube_ws"] = mode
+            config.save(self.cfg)
+            if self.enabled:
+                self.enable()          # перезапуск winws2 с новым профилем
+            _log(f"youtube_ws: режим = {mode}")
+            return {**self.get_settings(), "ok": True, "message": f"YouTube WS: {mode}"}
+        except Exception as e:  # noqa: BLE001
+            _log(f"youtube_ws error: {e}")
+            return {"ok": False, "error": str(e)}
 
     def set_setting(self, key: str, value) -> dict:
         if key not in ("autostart", "monitor", "auto_enable", "game_filter", "doh",
@@ -1953,6 +2004,17 @@ class Api:
     def start_deep_search(self) -> None:
         if self._searching:
             return
+        # Глубокая генерация стратегий работает с аргументами winws 1.x (--dpi-desync).
+        # Со стратегиями zapret 2.0.0 (winws2, --lua-desync) она несовместима —
+        # временно выключена, чтобы не плодить заведомо битые свои стратегии.
+        try:
+            from . import strategies as _st
+            if _st.is_zapret2():
+                self._push("onError", "Глубокая генерация стратегий пока недоступна "
+                                      "на ядре zapret 2.0 — используйте обычный поиск.")
+                return
+        except Exception:  # noqa: BLE001
+            pass
         self._searching = True
         self._cancel.clear()
         threading.Thread(target=self._run_deep, daemon=True).start()
@@ -2552,6 +2614,7 @@ def run(argv: list[str] | None = None) -> None:
     except Exception as e:  # noqa: BLE001
         _log(f"WebView2 check error: {e}")
     api = Api()
+    api._migrate_zapret2()   # почистить список стратегий после перехода на zapret2
     # Флаги (по умолчанию — максимально стабильная конфигурация):
     #  трей (pystray) и своя рамка (frameless) ОТКЛЮЧЕНЫ — они вызывали зависания
     #  инициализации WebView2. Включаются явными флагами для отладки.

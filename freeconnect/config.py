@@ -21,6 +21,9 @@ DEFAULTS: dict[str, Any] = {
     # имя файла из runtime/bin. Пусто = как в стратегии (ничего не переопределяем).
     "fake_discord": "",     # --dpi-desync-fake-discord / --dpi-desync-fake-stun
     "fake_game_udp": "",    # --dpi-desync-fake-unknown-udp в игровой секции
+    # YouTube WS (zapret 2.0.0): отдельный профиль wssize для googlevideo —
+    # помогает прогрузке видео. Режимы: disabled / ws-disorder / ws-disorder2 / ws-fake
+    "youtube_ws": "ws-disorder",
     # Steam/Dota без обхода: трафик Valve и Akamai исключается из десинка,
     # иначе Dota теряет связь со Steam. FACEIT не затрагивается (Hetzner/Datacamp).
     "steam_passthrough": True,

@@ -131,10 +131,10 @@ class TestIpset(Base):
 
 class TestStatus(Base):
     def test_status_fields(self):
-        (self.bin_dir / "stun2.bin").write_bytes(STUN)
+        # В zapret 2.0.0 игровой фейк выбирается в настройках (ACTIVE_GAME_UDP.bin),
+        # ensure_all его не трогает — проверяем ipset и статус.
         (self.data_dir / "ipset-all.txt").write_text("\n".join(_nets(1500)), encoding="utf-8")
         st = game.ensure_all(self.data_dir)
-        self.assertTrue(st["fake_stun"])
         self.assertTrue(st["ipset_ready"])
         self.assertGreaterEqual(st["entries"], game.MIN_ENTRIES)
 

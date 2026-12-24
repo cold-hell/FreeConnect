@@ -27,3 +27,6 @@ Thumbs.db
 runtime/
 .claude/
 promo/
+
+# Временные папки анализа/тестов
+tmp*/

@@ -75,65 +75,83 @@ class Strategy:
     source_bat: str
     args: list[str] = field(default_factory=list)
 
-    def resolve_args(self, game_filter: bool | None = None) -> list[str]:
-        """Возвращает аргументы winws с подставленными реальными путями и портами.
+    def resolve_args(self, game_filter: bool | None = None,
+                     youtube_ws: str | None = None) -> list[str]:
+        """Аргументы winws2 (zapret 2.0.0) с подставленными путями и настройками.
 
-        game_filter: покрывать ли игровой трафик. None -> читаем из config.
-        ВКЛ -> порты 1024-65535 (как zapret), ВЫКЛ -> 12 (заглушка, ничего не ловит).
+        game_filter: покрывать ли игровой трафик (None -> config).
+        youtube_ws:  режим YouTube WS (None -> config; по умолчанию ws-disorder).
         """
         bin_dir = str(paths.BIN_DIR).replace("\\", "/")
         lists_dir = str(paths.LISTS_DIR).replace("\\", "/")
         root_dir = str(paths.RUNTIME_DIR).replace("\\", "/")
+        lua_dir = str(paths.RUNTIME_DIR / "lua").replace("\\", "/")
+        cfg: dict = {}
+        try:
+            from . import config
+            cfg = config.load()
+        except Exception:  # noqa: BLE001
+            cfg = {}
         if game_filter is None:
-            try:
-                from . import config
-                game_filter = config.load().get("game_filter", False)
-            except Exception:
-                game_filter = False
+            game_filter = bool(cfg.get("game_filter", False))
+        if youtube_ws is None:
+            youtube_ws = str(cfg.get("youtube_ws") or DEFAULT_YOUTUBE_WS)
+        ws_options, ws_profile = youtube_ws_tokens(str(youtube_ws), lua_dir)
         game_ports = "1024-65535" if game_filter else "12"
+
         out: list[str] = []
         for a in self.args:
+            if a == "{YT_WS_OPTIONS}":
+                out.extend(ws_options)
+                continue
+            if a == "{YT_WS_PROFILE}":
+                out.extend(ws_profile)
+                continue
             a = (a.replace("{BIN}", bin_dir)
                   .replace("{LISTS}", lists_dir)
                   .replace("{ROOT}", root_dir)
+                  .replace("{LUA}", lua_dir)
                   .replace("{GAME_TCP}", game_ports)
                   .replace("{GAME_UDP}", game_ports))
             out.append(a)
-        return _apply_fake_overrides(out)
+        return out
 
 
-def _apply_fake_overrides(args: list[str]) -> list[str]:
-    """Подменяет пакеты-обманки выбранными в настройках («Replace active fakes»).
+# --------------------------------------------------------------- YouTube WS ---
+# Режимы из service.bat zapret 2.0.0 (пункт «YouTube WS»): отдельный профиль
+# GooglevideoWS с wssize — «помогает починить прогрузку видео ценой скорости».
+YOUTUBE_WS_MODES = ("disabled", "ws-disorder", "ws-disorder2", "ws-fake")
+DEFAULT_YOUTUBE_WS = "ws-disorder"
 
-    Меняем ТОЛЬКО то, что человек выбрал: пустое значение = оставить как в стратегии.
-    Для игровой секции дополнительно проверяем, что это действительно игровой фильтр
-    (--filter-udp=1024-65535), иначе можно случайно подменить фейк в чужой секции.
-    """
-    try:
-        from . import fakes
-        discord_fake, game_fake = fakes.overrides()
-    except Exception:  # noqa: BLE001
-        return args
-    if not discord_fake and not game_fake:
-        return args
+_YT_WS_ACTIONS = {
+    "ws-fake": [
+        "--lua-desync=fake:blob=gz:tcp_seq=-10000:tcp_ack=-66000:ip_id=zero:repeats=5",
+        "--lua-desync=multidisorder:pos=1,midsld:ip_id=zero",
+    ],
+    "ws-disorder": ["--lua-desync=multidisorder:pos=1,midsld-1:ip_id=zero"],
+    "ws-disorder2": ["--lua-desync=multidisorder:pos=1,sld+2,midsld+2,endhost-3:ip_id=zero"],
+}
+_YT_WS_EXTRA = {"ws-fake": ["--blob=gz:0x00000000"]}
 
-    bin_dir = str(paths.BIN_DIR).replace("\\", "/")
-    out: list[str] = []
-    in_game_section = False
-    for a in args:
-        if a == "--new":
-            in_game_section = False
-            out.append(a)
-            continue
-        if a.startswith("--filter-udp=1024-65535") or a.startswith("--filter-tcp=1024-65535"):
-            in_game_section = True
-        if discord_fake and (a.startswith("--dpi-desync-fake-discord=")
-                             or a.startswith("--dpi-desync-fake-stun=")):
-            a = a.split("=", 1)[0] + "=" + bin_dir + "/" + discord_fake
-        elif game_fake and in_game_section and a.startswith("--dpi-desync-fake-unknown-udp="):
-            a = "--dpi-desync-fake-unknown-udp=" + bin_dir + "/" + game_fake
-        out.append(a)
-    return out
+
+def youtube_ws_tokens(mode: str, lua_dir: str) -> tuple[list[str], list[str]]:
+    """(глобальные опции, профиль GooglevideoWS) для выбранного режима."""
+    if mode not in YOUTUBE_WS_MODES:
+        mode = DEFAULT_YOUTUBE_WS
+    if mode == "disabled":
+        return [], []
+    options = ["--wf-tcp-empty=1", "--ipcache-hostname=1",
+               f"--lua-init=@{lua_dir}/wssize-compensate.lua",
+               f"--lua-init=@{lua_dir}/wssize-retry.lua"]
+    options += _YT_WS_EXTRA.get(mode, [])
+    profile = [
+        "--name=GooglevideoWS", "--filter-tcp=443",
+        "--hostlist-domains=googlevideo.com", "--payload=all",
+        "--in-range=-s1", "--lua-desync=wssize_first_retry",
+        "--lua-desync=wssize_compensate", "--in-range=x",
+        "--lua-desync=wssize:wsize=1:scale=1", "--payload=tls_client_hello",
+    ] + list(_YT_WS_ACTIONS.get(mode, [])) + ["--new"]
+    return options, profile
 
 
 def _sanitize_args(args: list[str]) -> list[str]:
@@ -150,9 +168,19 @@ def _sanitize_args(args: list[str]) -> list[str]:
     return out
 
 
+def is_zapret2() -> bool:
+    """Загружены ли стратегии формата zapret 2.0.0 (winws2)."""
+    try:
+        return str(json.loads(Path(paths.STRATEGIES_JSON).read_text(encoding="utf-8"))
+                   .get("format") or "") == "zapret2"
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def load_strategies(path: Path | None = None, include_custom: bool = True) -> list[Strategy]:
     p = path or paths.STRATEGIES_JSON
     data = json.loads(Path(p).read_text(encoding="utf-8"))
+    is_zapret2 = str(data.get("format") or "") == "zapret2"
     strategies = []
     for s in data["strategies"]:
         st = Strategy(**s)
@@ -161,7 +189,12 @@ def load_strategies(path: Path | None = None, include_custom: bool = True) -> li
     if include_custom and path is None:
         try:
             from .custom import load_custom  # ленивый импорт: избегаем цикла
-            strategies += load_custom()
+            for st in load_custom():
+                # свои стратегии, сохранённые при winws 1.x (--dpi-desync=...), с winws2
+                # несовместимы — не подсовываем их в список, чтобы не ломать подбор
+                if is_zapret2 and any(a.startswith("--dpi-desync=") for a in st.args):
+                    continue
+                strategies.append(st)
         except Exception:
             pass
     return strategies

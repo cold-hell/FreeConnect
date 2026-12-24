@@ -1,7 +1,7 @@
 """
 Пути FreeConnect.
 
-Ключевая идея: winws.exe и списки (bin/lists) должны лежать в пути БЕЗ кириллицы,
+Ключевая идея: winws2.exe и списки (bin/lists) должны лежать в пути БЕЗ кириллицы,
 иначе на машинах с кириллическим именем пользователя обход ломается. Поэтому
 рантайм по умолчанию — C:\\FreeConnect (переопределяется переменной окружения
 FREECONNECT_HOME).
@@ -32,7 +32,7 @@ STRATEGIES_JSON: Path = RUNTIME_DIR / "strategies.json"
 CONFIG_PATH: Path = APP_HOME / "config.json"
 LOG_DIR: Path = APP_HOME / "logs"
 
-WINWS_EXE: Path = BIN_DIR / "winws.exe"
+WINWS_EXE: Path = BIN_DIR / "winws2.exe"      # ядро zapret2 (2.0.0)
 
 
 def has_cyrillic(text: str) -> bool:

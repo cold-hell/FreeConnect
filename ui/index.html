@@ -276,6 +276,19 @@
         <span>Steam и Dota без обхода<small class="toggle-sub">если Dota теряет связь со Steam или не грузит историю — оставь включённым; FACEIT это не затрагивает</small></span>
         <span class="switch"><input type="checkbox" id="optSteamPassthrough" checked><span class="slider"></span></span>
       </label>
+      <!-- YouTube WS (zapret 2.0.0): отдельный профиль wssize для googlevideo.
+           Помогает, когда видео на YouTube долго грузится или встаёт на середине. -->
+      <div class="settings-row">
+        <div class="settings-label">YouTube WS
+          <small>профиль wssize для googlevideo — если видео долго грузится или встаёт</small>
+        </div>
+        <select class="select" id="selYoutubeWs">
+          <option value="ws-disorder">ws-disorder</option>
+          <option value="ws-disorder2">ws-disorder2</option>
+          <option value="ws-fake">ws-fake</option>
+          <option value="disabled">выключен</option>
+        </select>
+      </div>
       <div class="settings-row">
         <div class="settings-label">Фейк игрового трафика
           <small>подставляется в игровую секцию обхода (как в zapret)</small>

@@ -240,11 +240,13 @@ def status() -> dict:
 
 
 def ensure_all(bundle_dir: Path | None = None, log=None) -> dict:
-    """Старт: STUN-фейк + непустой ipset, затем обновление в фоне."""
-    ensure_game_fake(log)
+    """Старт: непустой ipset (+ докачка), затем обновление в фоне.
+
+    В zapret 2.0.0 игровой фейк выбирается в настройках «Фейк игрового трафика»
+    (он кладётся в ACTIVE_GAME_UDP.bin) — здесь его НЕ перетираем.
+    """
     ensure_ipset(bundle_dir, log)
     st = status()
     if log:
-        log(f"game: фейк={'STUN' if st['fake_stun'] else 'НЕ STUN'}, "
-            f"ipset={st['entries']} подсетей")
+        log(f"game: ipset={st['entries']} подсетей")
     return st

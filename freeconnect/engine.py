@@ -65,13 +65,14 @@ def _run_hidden(cmd: list[str], timeout: float = 15.0) -> tuple[int, str]:
 
 
 def kill_winws() -> None:
-    """Останавливает все процессы winws.exe."""
+    """Останавливает все процессы обхода (winws2 — zapret2, winws — старый)."""
     if not _IS_WIN:
         return
-    try:
-        _run_hidden(["taskkill", "/F", "/IM", "winws.exe", "/T"])
-    except Exception:
-        pass
+    for image in ("winws2.exe", "winws.exe"):
+        try:
+            _run_hidden(["taskkill", "/F", "/IM", image, "/T"])
+        except Exception:
+            pass
 
 
 def stop_zapret_service() -> bool:
