@@ -735,16 +735,6 @@ class Api:
     def _bg_update_strategies(self) -> None:
         try:
             from . import strategy_update
-            # Стратегии формата zapret 2.0.0 (winws2) парсер 1.10.4 не понимает:
-            # пока нет поддержки нового формата — автообновление пропускаем.
-            try:
-                import json as _json
-                _fmt = _json.loads(paths.STRATEGIES_JSON.read_text(encoding="utf-8")).get("format")
-            except Exception:  # noqa: BLE001
-                _fmt = ""
-            if _fmt == "zapret2":
-                _log("strategy update: пропуск (стратегии zapret2)")
-                return
             n, err = strategy_update.maybe_update()
             _log(f"strategy update (bg): обновлено={n} err={err!r}")
         except Exception as e:  # noqa: BLE001

@@ -70,7 +70,7 @@ class TestParseBatText(unittest.TestCase):
         self.s = su.parse_bat_text(SAMPLE_BAT, "general (TEST).bat")
 
     def test_id_and_name(self):
-        self.assertEqual(self.s["id"], "general (TEST)")
+        self.assertEqual(self.s["id"], "test")   # id — slug (как в strategies.json)
         self.assertEqual(self.s["name"], "TEST")
 
     def test_expected_tokens_present(self):

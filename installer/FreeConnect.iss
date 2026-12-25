@@ -54,6 +54,13 @@ Name: "{group}\FreeConnect"; Filename: "{app}\{#MyAppExeName}"
 Name: "{group}\Удалить FreeConnect"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\FreeConnect"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
+[InstallDelete]
+; Inno не удаляет файлы, которых нет в новом списке: прошлые версии рантайма
+; (удалённые фейки, старые lua) оставались в _internal\runtime и снова
+; «воскресали» в C:\FreeConnect\runtime через provision-missing. Чистим папку
+; перед копированием новой.
+Type: filesandordirs; Name: "{app}\_internal\runtime"
+
 [Run]
 ; Перезапуск после установки (в т.ч. ТИХОГО автообновления) делает САМ установщик —
 ; он всегда новой версии, поэтому фикс авто-открытия срабатывает уже на СЛЕДУЮЩЕМ апдейте

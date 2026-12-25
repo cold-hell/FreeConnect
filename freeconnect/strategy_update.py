@@ -2,11 +2,15 @@
 Автообновление стратегий из upstream (Flowseal/zapret-discord-youtube).
 
 Скачивает свежие `general*.bat`, парсит их в наш формат (плейсхолдеры
-{BIN}/{LISTS}/{GAME_TCP}/{GAME_UDP}) и перезаписывает strategies.json — так набор
-стратегий не отстаёт от автора, а не является замороженным снапшотом.
+{BIN}/{LISTS}/{LUA}/{GAME_TCP}/{GAME_UDP}/{YT_WS_OPTIONS}/{YT_WS_PROFILE}) и
+перезаписывает strategies.json — так набор стратегий не отстаёт от автора.
 
-Парсер здесь (в пакете), чтобы работал и в собранном .exe. tools/gen_strategies.py
-использует его же (единый источник правды).
+Поддерживаются оба поколения батников:
+  * zapret 2.0.0 — ядро winws2.exe (--lua-desync/--lua-init/--blob/--template/
+    --import, профиль YouTube WS) → в JSON пишем "format": "zapret2";
+  * старое ядро winws.exe (1.10.x, --dpi-desync) → старый формат без поля format.
+
+Парсер здесь (в пакете), чтобы работал и в собранном .exe.
 """
 from __future__ import annotations
 
@@ -31,15 +35,28 @@ _GAME = {
     "%GameFilter%": "{GAME_TCP}",
 }
 
+# zapret 2.0.0: блоки YouTube WS (service.bat → load_youtube_ws) — целиком
+# собираются в Strategy.resolve_args по выбранному режиму (youtube_ws).
+_YT_WS = {
+    "%YoutubeWSOptions%": "{YT_WS_OPTIONS}",
+    "%YoutubeWSProfile%": "{YT_WS_PROFILE}",
+}
+
 
 # ---------- парсер .bat -> args ----------
 def _join_continuations(text: str) -> str:
     return re.sub(r"\^\s*\r?\n", " ", text)
 
 
+def detect_core(bat_text: str) -> str:
+    """Какое ядро использует батник: 'zapret2' (winws2.exe) или 'winws1' (winws.exe)."""
+    return "zapret2" if "winws2.exe" in bat_text else "winws1"
+
+
 def extract_winws_args(bat_text: str) -> str | None:
+    """Аргументы ядра из bat: после `winws2.exe"` (или старого `winws.exe"`)."""
     joined = _join_continuations(bat_text)
-    m = re.search(r'winws\.exe"\s*(.*)', joined)
+    m = re.search(r'winws2?\.exe"\s*(.*)', joined)
     if not m:
         return None
     return m.group(1).split("\r")[0].split("\n")[0].strip()
@@ -65,10 +82,14 @@ def tokenize(args_line: str) -> list[str]:
 def normalize_token(token: str) -> str:
     token = (token.replace("%BIN%", "{BIN}/")
                   .replace("%LISTS%", "{LISTS}/")
+                  .replace("%LUA%", "{LUA}/")
                   .replace("%~dp0bin\\", "{BIN}/")
                   .replace("%~dp0lists\\", "{LISTS}/")
+                  .replace("%~dp0lua\\", "{LUA}/")
                   .replace("%~dp0", "{ROOT}/"))
     for var, val in _GAME.items():
+        token = token.replace(var, val)
+    for var, val in _YT_WS.items():
         token = token.replace(var, val)
     token = token.replace("\\", "/")
     token = re.sub(r"/{2,}", "/", token)
@@ -83,14 +104,19 @@ def friendly_name(filename: str) -> str:
     return "Default" if name.lower() == "general" else name
 
 
+def _slug(name: str) -> str:
+    """id стратегии — как в нашем strategies.json: 'FAKE TLS AUTO' -> 'fake_tls_auto'."""
+    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+
+
 def parse_bat_text(bat_text: str, filename: str) -> dict | None:
-    """Один .bat -> словарь стратегии (или None, если winws не найден)."""
+    """Один .bat -> словарь стратегии (или None, если команда ядра не найдена)."""
     args_line = extract_winws_args(bat_text)
     if not args_line:
         return None
     tokens = _sanitize_args([normalize_token(t) for t in tokenize(args_line)])
-    stem = filename[:-4] if filename.lower().endswith(".bat") else filename
-    return {"id": stem, "name": friendly_name(filename),
+    name = friendly_name(filename)
+    return {"id": _slug(name), "name": name,
             "source_bat": filename, "args": tokens}
 
 
@@ -127,6 +153,7 @@ def update_from_upstream(min_ok: int = 10, timeout: float = 12.0) -> tuple[int, 
 
     Файлы качаем ПАРАЛЛЕЛЬНО (иначе 20 последовательных запросов вешают старт).
     Пишем ТОЛЬКО если распарсили >= min_ok стратегий (защита от пустого/битого ответа).
+    Формат определяем по ядру: winws2 → "format": "zapret2".
     """
     from concurrent.futures import ThreadPoolExecutor
     try:
@@ -134,26 +161,39 @@ def update_from_upstream(min_ok: int = 10, timeout: float = 12.0) -> tuple[int, 
     except Exception as e:  # noqa: BLE001
         return 0, f"листинг не получен: {e}"
 
-    def _one(name: str) -> dict | None:
+    def _one(name: str):
         try:
-            s = parse_bat_text(_fetch_bat(name, timeout=timeout), name)
-            return s if (s and s["args"]) else None
+            text = _fetch_bat(name, timeout=timeout)
+            s = parse_bat_text(text, name)
+            if not (s and s["args"]):
+                return None
+            return s, detect_core(text)
         except Exception:
             return None
 
     strategies: list[dict] = []
+    cores: dict[str, int] = {}
     with ThreadPoolExecutor(max_workers=min(8, len(names) or 1)) as ex:
-        for s in ex.map(_one, names):
-            if s:
-                strategies.append(s)
+        for res in ex.map(_one, names):
+            if res:
+                strategies.append(res[0])
+                cores[res[1]] = cores.get(res[1], 0) + 1
     strategies.sort(key=lambda s: s["id"])
     if len(strategies) < min_ok:
         return 0, f"распарсено мало стратегий ({len(strategies)}) — не перезаписываю"
+
+    payload: dict = {"strategies": strategies}
+    if cores.get("zapret2", 0) >= cores.get("winws1", 0) and cores.get("zapret2", 0) > 0:
+        payload = {
+            "format": "zapret2",
+            "source": f"{UPSTREAM} main (auto {time.strftime('%d.%m.%Y')})",
+            "strategies": strategies,
+        }
+
     try:
         paths.ensure_dirs()
         tmp = paths.STRATEGIES_JSON.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps({"strategies": strategies}, ensure_ascii=False, indent=2),
-                       encoding="utf-8")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
         tmp.replace(paths.STRATEGIES_JSON)  # атомарная замена
     except Exception as e:  # noqa: BLE001
         return 0, f"запись не удалась: {e}"
