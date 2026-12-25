@@ -595,4 +595,9 @@ body.frameless .splash:not(.hide) ~ .win-controls{opacity:0;pointer-events:none}
   background:rgba(255,255,255,.05);border:1px solid var(--panel-brd);color:var(--txt);
   font:inherit;font-size:13px;cursor:pointer;outline:none;transition:.18s}
 .select:hover,.select:focus{border-color:var(--accent)}
+.input{flex:0 0 auto;padding:8px 10px;border-radius:10px;
+  background:rgba(255,255,255,.05);border:1px solid var(--panel-brd);color:var(--txt);
+  font:inherit;font-size:13px;outline:none;transition:.18s}
+.input:hover,.input:focus{border-color:var(--accent)}
+.input::placeholder{color:var(--muted,#8893a8)}
 .select option{background:#111726;color:var(--txt)}
