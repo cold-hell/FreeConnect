@@ -70,6 +70,9 @@ const MockApi = {
   async steam_set_enabled(v){ this._steam=!!v; return {...await this.get_settings(), ok:true}; },
   async set_youtube_ws(m){ this._ytws=m; return {...await this.get_settings(), ok:true, youtube_ws:m}; },
   async set_ipset_mode(m){ this._ipset=m; return {...await this.get_settings(), ok:true, ipset_mode:m}; },
+  async set_game_filter_mode(m){ this._gfMode=m; return {...await this.get_settings(), ok:true, game_filter_mode:m}; },
+  async apply_hosts(){ return {ok:true, entries:59, source:'bundle'}; },
+  async set_game_filter_range(p,v){ return {...await this.get_settings(), ok:true}; },
   async sites_get(){ return {text:this._sites, count:this._sites.split(/[\s,]+/).filter(x=>x.trim()).length}; },
   async sites_set(text){ this._sites=(text||"").trim(); const c=this._sites.split(/[\s,]+/).filter(x=>x.trim()).length;
     return {ok:true, text:this._sites, count:c, message:"Сохранено сайтов: "+c+" (мок)"}; },
@@ -530,6 +533,9 @@ async function loadSettings(){
     if($("#optSteamPassthrough")) $("#optSteamPassthrough").checked=(s.steam_passthrough!==false);
     if($("#selYoutubeWs")) $("#selYoutubeWs").value=s.youtube_ws||"ws-disorder";
     if($("#selIpsetMode")) $("#selIpsetMode").value=s.ipset_mode||"loaded";
+    if($("#selGameFilterMode")) $("#selGameFilterMode").value=s.game_filter_mode||"all";
+    if($("#inpGameTcpRange")) $("#inpGameTcpRange").value=s.game_filter_tcp_range||"1024-65535";
+    if($("#inpGameUdpRange")) $("#inpGameUdpRange").value=s.game_filter_udp_range||"1024-65535";
     if($("#optDoh")) $("#optDoh").checked=!!s.doh;
     if($("#optVoiceConfirm")) $("#optVoiceConfirm").checked=!!s.voice_confirm;
   }catch(e){}
@@ -543,6 +549,34 @@ wireSetting("#optMonitor","monitor");
 wireSetting("#optGameFilter","game_filter");
 // Steam/Dota без обхода: сохраняем и перезапускаем обход, чтобы список исключений
 // перечитался winws.
+if($("#selGameFilterMode")) $("#selGameFilterMode").onchange=async(e)=>{
+  try{
+    const r=await api().set_game_filter_mode(e.target.value);
+    if(r && r.ok===false){ toast(r.error||"Не удалось переключить Game Filter","warn"); }
+    else { toast("Game Filter: "+e.target.value, "ok"); }
+  }catch(err){ toast("Не удалось переключить Game Filter","warn"); }
+};
+function wireGameRange(id, proto){
+  const el=$(id); if(!el) return;
+  el.addEventListener("change", async ()=>{
+    try{
+      const r=await api().set_game_filter_range(proto, el.value);
+      if(r && r.ok===false){ toast(r.error||"Неверный диапазон","warn"); }
+      else { toast(proto.toUpperCase()+": "+el.value,"ok"); }
+    }catch(err){ toast("Не удалось сохранить диапазон","warn"); }
+  });
+}
+wireGameRange("#inpGameTcpRange","tcp");
+wireGameRange("#inpGameUdpRange","udp");
+if($("#btnHostsApply")) $("#btnHostsApply").onclick=async()=>{
+  const btn=$("#btnHostsApply"); if(btn) btn.disabled=true;
+  try{
+    const r=await api().apply_hosts();
+    if(r && r.ok===false){ toast(r.error||"Не удалось обновить hosts","warn"); }
+    else { toast("hosts обновлён: "+r.entries+" записей ("+(r.source||"")+")","ok"); }
+  }catch(err){ toast("Не удалось обновить hosts","warn"); }
+  finally{ if(btn) btn.disabled=false; }
+};
 if($("#selIpsetMode")) $("#selIpsetMode").onchange=async(e)=>{
   try{
     const r=await api().set_ipset_mode(e.target.value);

@@ -20,40 +20,23 @@ from .autosearch import StrategyScore, evaluate_strategy
 from .engine import Engine
 from .strategies import Strategy
 
-# Значения «ручек» для перебора. Подобраны из практики zapret-стратегий.
+# ------------------------------------------------------------------ zapret 2.0.0
+# Ручки мутации для winws2 (--lua-desync=...). Значения — из стратегий 2.0.0.
+#   repeats — сколько раз повторять fake-пакет (--lua-desync=fake:...:repeats=N);
+#   pos     — точки разрыва multidisorder (--lua-desync=multidisorder:pos=...);
+#   urepeats — то же для голосовой UDP-секции Discord;
+#   ufake   — blob-имя фейка в голосовой секции (ACTIVE_DISCORD → другой блоб).
 KNOBS: dict[str, list[str]] = {
-    "method":  ["multisplit", "multidisorder", "fake,multisplit", "fake,multidisorder"],
-    "pos":     ["1", "2", "3", "host+1", "midsld", "sniext+2"],
-    "seqovl":  ["1", "336", "568", "652", "681"],
-    "repeats": ["2", "4", "6", "8", "11"],
-    "fooling": ["", "badseq", "badsum", "md5sig", "datanoack"],
-    "blob":    ["{BIN}/tls_clienthello_www_google_com.bin",
-                "{BIN}/tls_clienthello_4pda_to.bin",
-                "{BIN}/tls_clienthello_max_ru.bin"],
+    "repeats": ["5", "8", "11", "15"],
+    "pos":     ["1,midsld", "1,midsld-1", "1,sld+2,midsld+2,endhost-3", "1,2,3"],
+    "midhost": ["midsld-1", "midsld", "sld+2"],      # hostfakesplit: midhost=...
+    "seqovl":  ["1", "681", "717"],                  # multisplit: seqovl=...
+    "host":    ["www.google.com", "mail.ru"],        # hostfakesplit: host=...
 }
-
-# Соответствие ручки -> ключ аргумента winws
-_KEYMAP = {
-    "method":  "--dpi-desync",
-    "pos":     "--dpi-desync-split-pos",
-    "seqovl":  "--dpi-desync-split-seqovl",
-    "repeats": "--dpi-desync-repeats",
-    "fooling": "--dpi-desync-fooling",
-    "blob":    "--dpi-desync-split-seqovl-pattern",
-}
-
-# Ручки для ГОЛОСОВОЙ UDP-секции Discord (--filter-l7=discord,stun). Раньше
-# генератор её не трогал вовсе, поэтому свои стратегии наследовали голос базы
-# один в один: сдохла база — сдохли все. Теперь крутим и голос, а валидатор
-# (tester.check_voice) отсеивает мутации, где голос не поднялся.
 UDP_KNOBS: dict[str, list[str]] = {
-    "urepeats": ["2", "4", "6", "8", "11"],
-    "ufake":    ["{BIN}/quic_initial_dbankcloud_ru.bin",
-                 "{BIN}/quic_initial_www_google_com.bin",
-                 "{BIN}/stun.bin"],
+    "urepeats": ["4", "8", "12"],
+    "ufake":    ["quic_steamcomm", "quic_rutube", "stun", "quic_google2"],
 }
-# Ключи, на которые ufake ставит один и тот же блоб (discord + stun вместе).
-_UDP_FAKE_KEYS = ("--dpi-desync-fake-discord", "--dpi-desync-fake-stun")
 
 
 def _split_sections(args: list[str]) -> list[list[str]]:
@@ -77,19 +60,16 @@ def _join_sections(sections: list[list[str]]) -> list[str]:
     return out
 
 
-def _set_kv(section: list[str], key: str, value: str) -> None:
-    """Заменяет/добавляет токен key=value (точное совпадение ключа)."""
-    prefix = key + "="
-    for i, t in enumerate(section):
-        if t.startswith(prefix):
-            section[i] = prefix + value
-            return
-    section.append(prefix + value)
-
-
-def _remove_key(section: list[str], key: str) -> None:
-    prefix = key + "="
-    section[:] = [t for t in section if not t.startswith(prefix)]
+def _lua_set(token: str, key: str, value: str) -> str:
+    """Меняет параметр key=... внутри --lua-desync=... (или добавляет его в конец)."""
+    parts = token.split(":")
+    key_eq = key + "="
+    for i, part in enumerate(parts):
+        if part.startswith(key_eq):
+            parts[i] = key_eq + value
+            return ":".join(parts)
+    parts.append(key_eq + value)
+    return ":".join(parts)
 
 
 def _is_tcp_section(section: list[str]) -> bool:
@@ -105,30 +85,42 @@ def _is_voice_udp_section(section: list[str]) -> bool:
 
 
 def mutate(base_args: list[str], knobs: dict[str, str]) -> list[str]:
-    """Применяет ручки: TCP-ручки к TCP-секциям, UDP-ручки к голосовой секции.
+    """Применяет ручки winws2: TCP-ручки к TCP-секциям, UDP-ручки — к голосовой.
 
-    Ключи из _KEYMAP идут в TCP-секции; ключи из UDP_KNOBS (urepeats/ufake) —
-    в голосовую UDP-секцию Discord. Прочие UDP/QUIC-секции (видео, general)
-    не трогаем, чтобы не ломать сторонний UDP-трафик.
+    TCP-секции: repeats меняет `--lua-desync=fake:...:repeats=N`, pos — значение
+    `pos=` в `--lua-desync=multidisorder:...`.
+    Голосовая секция Discord: urepeats — repeats у fake-токенов, ufake — blob
+    `ACTIVE_DISCORD` заменяется на другой блоб (ACTIVE_DISCORD и т.п.).
+    Остальные секции не трогаем.
     """
-    tcp_knobs = {k: v for k, v in knobs.items() if k in _KEYMAP}
+    tcp_knobs = {k: v for k, v in knobs.items() if k in KNOBS}
     udp_knobs = {k: v for k, v in knobs.items() if k in UDP_KNOBS}
     sections = _split_sections(base_args)
     for sec in sections:
         if _is_tcp_section(sec):
-            for knob, value in tcp_knobs.items():
-                key = _KEYMAP[knob]
-                if knob == "fooling" and value == "":
-                    _remove_key(sec, key)
-                else:
-                    _set_kv(sec, key, value)
+            for i, tok in enumerate(sec):
+                if not tok.startswith("--lua-desync="):
+                    continue
+                if tok.startswith("--lua-desync=fake:") and "repeats" in tcp_knobs:
+                    tok = _lua_set(tok, "repeats", tcp_knobs["repeats"])
+                if ("multidisorder:" in tok or "multisplit:" in tok) and "pos" in tcp_knobs:
+                    tok = _lua_set(tok, "pos", tcp_knobs["pos"])
+                if "hostfakesplit" in tok and "midhost" in tcp_knobs and "midhost=" in tok:
+                    tok = _lua_set(tok, "midhost", tcp_knobs["midhost"])
+                if "hostfakesplit" in tok and "host" in tcp_knobs and "host=" in tok:
+                    tok = _lua_set(tok, "host", tcp_knobs["host"])
+                if "seqovl=" in tok and "seqovl" in tcp_knobs:
+                    tok = _lua_set(tok, "seqovl", tcp_knobs["seqovl"])
+                sec[i] = tok
         elif udp_knobs and _is_voice_udp_section(sec):
-            for knob, value in udp_knobs.items():
-                if knob == "urepeats":
-                    _set_kv(sec, "--dpi-desync-repeats", value)
-                elif knob == "ufake":
-                    for fk in _UDP_FAKE_KEYS:
-                        _set_kv(sec, fk, value)
+            for i, tok in enumerate(sec):
+                if not tok.startswith("--lua-desync=fake:"):
+                    continue
+                if "urepeats" in udp_knobs:
+                    tok = _lua_set(tok, "repeats", udp_knobs["urepeats"])
+                if "ufake" in udp_knobs and "blob=ACTIVE_DISCORD" in tok:
+                    tok = tok.replace("blob=ACTIVE_DISCORD", "blob=" + udp_knobs["ufake"])
+                sec[i] = tok
     return _join_sections(sections)
 
 

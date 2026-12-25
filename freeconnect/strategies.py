@@ -92,12 +92,10 @@ class Strategy:
             cfg = config.load()
         except Exception:  # noqa: BLE001
             cfg = {}
-        if game_filter is None:
-            game_filter = bool(cfg.get("game_filter", False))
         if youtube_ws is None:
             youtube_ws = str(cfg.get("youtube_ws") or DEFAULT_YOUTUBE_WS)
         ws_options, ws_profile = youtube_ws_tokens(str(youtube_ws), lua_dir)
-        game_ports = "1024-65535" if game_filter else "12"
+        game_tcp, game_udp = game_filter_ports(cfg, force_on=game_filter)
 
         out: list[str] = []
         for a in self.args:
@@ -111,8 +109,8 @@ class Strategy:
                   .replace("{LISTS}", lists_dir)
                   .replace("{ROOT}", root_dir)
                   .replace("{LUA}", lua_dir)
-                  .replace("{GAME_TCP}", game_ports)
-                  .replace("{GAME_UDP}", game_ports))
+                  .replace("{GAME_TCP}", game_tcp)
+                  .replace("{GAME_UDP}", game_udp))
             out.append(a)
         return out
 
@@ -152,6 +150,54 @@ def youtube_ws_tokens(mode: str, lua_dir: str) -> tuple[list[str], list[str]]:
         "--payload=tls_client_hello",
     ] + list(_YT_WS_ACTIONS.get(mode, [])) + ["--new"]
     return options, profile
+
+
+# ------------------------------------------------------------ Game Filter ---
+# Как service.bat → Game Filter в zapret 2.0.0: mode = all / tcp / udp + свои диапазоны.
+DEFAULT_GAME_RANGE = "1024-65535"
+GAME_FILTER_MODES = ("all", "tcp", "udp")
+
+
+def valid_port_range(text: str) -> str:
+    """Проверяет диапазон портов вида '1024-65535' или '1024-1934,1936-65535'.
+
+    Возвращает нормализованную строку или '' — если формат неверный
+    (тот же контракт, что validate_game_filter_range в service.bat).
+    """
+    s = (text or "").replace(" ", "").strip()
+    if not s:
+        return ""
+    for part in s.split(","):
+        if not part:
+            return ""
+        a, sep, b = part.partition("-")
+        if not sep:
+            a = b = a
+        if not (a.isdigit() and b.isdigit()):
+            return ""
+        if a.startswith("0") or b.startswith("0"):
+            return ""
+        ia, ib = int(a), int(b)
+        if not (1 <= ia <= 65535 and 1 <= ib <= 65535 and ia <= ib):
+            return ""
+    return s
+
+
+def game_filter_ports(cfg: dict, force_on: bool | None = None) -> tuple[str, str]:
+    """(GAME_TCP, GAME_UDP) для стратегии с учётом режима Game Filter."""
+    on = bool(cfg.get("game_filter", False)) if force_on is None else bool(force_on)
+    if not on:
+        return "12", "12"
+    mode = str(cfg.get("game_filter_mode") or "all")
+    if mode not in GAME_FILTER_MODES:
+        mode = "all"
+    tcp = valid_port_range(str(cfg.get("game_filter_tcp_range") or "")) or DEFAULT_GAME_RANGE
+    udp = valid_port_range(str(cfg.get("game_filter_udp_range") or "")) or DEFAULT_GAME_RANGE
+    if mode == "tcp":
+        return tcp, "12"
+    if mode == "udp":
+        return "12", udp
+    return tcp, udp
 
 
 def _sanitize_args(args: list[str]) -> list[str]:

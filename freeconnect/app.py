@@ -988,6 +988,9 @@ class Api:
             "monitor": self.cfg.get("monitor", True),
             "auto_enable": self.cfg.get("auto_enable", True),
             "game_filter": self.cfg.get("game_filter", False),
+            "game_filter_mode": self.cfg.get("game_filter_mode", "all"),
+            "game_filter_tcp_range": self.cfg.get("game_filter_tcp_range", "1024-65535"),
+            "game_filter_udp_range": self.cfg.get("game_filter_udp_range", "1024-65535"),
             "ipset_mode": self.cfg.get("ipset_mode", "loaded"),
             "game_status": _game_status(),
             "doh": self.cfg.get("doh", False),
@@ -1045,6 +1048,88 @@ class Api:
             self.enable()   # перечитать ipset-exclude
         _log(f"steam: режим «без обхода» = {bool(enabled)}")
         return {**self.get_settings(), "ok": True}
+
+    def apply_hosts(self) -> dict:
+        """Обновляет hosts (как service.bat → Update Hosts File): веб-Телеграм + голос Discord.
+
+        Сначала свежий список из репозитория zapret (.service/hosts), при неудаче —
+        встроенный из data/hosts-zapret.txt. Свои записи не трогаем, добавляем блок
+        между маркерами; перед первой правкой — бэкап hosts.fc-backup.
+        """
+        try:
+            from . import hosts
+            entries: list[str] = []
+            src = ""
+            try:
+                entries = hosts.fetch()
+                src = "github"
+            except Exception as e:  # noqa: BLE001
+                _log(f"hosts: не скачался свежий список ({type(e).__name__}) — беру встроенный")
+            if not entries:
+                entries = hosts.bundled(_bundle_base() / "data")
+                src = "bundle"
+            if not entries:
+                return {"ok": False, "error": "не удалось получить список hosts"}
+            res = hosts.apply(entries, log=_log)
+            res["source"] = src
+            if res.get("ok"):
+                _log(f"hosts: применено {res['entries']} записей (источник: {src})")
+            return res
+        except Exception as e:  # noqa: BLE001
+            _log(f"hosts apply error: {e}")
+            return {"ok": False, "error": str(e)}
+
+    def hosts_status(self) -> dict:
+        try:
+            from . import hosts
+            return hosts.state()
+        except Exception as e:  # noqa: BLE001
+            return {"applied": False, "entries": 0, "error": str(e)}
+
+    def remove_hosts(self) -> dict:
+        try:
+            from . import hosts
+            return hosts.remove(log=_log)
+        except Exception as e:  # noqa: BLE001
+            _log(f"hosts remove error: {e}")
+            return {"ok": False, "error": str(e)}
+
+    def set_game_filter_mode(self, mode: str = "all") -> dict:
+        """Режим Game Filter: all (TCP+UDP) / tcp / udp — как service.bat → Game Filter."""
+        try:
+            from .strategies import GAME_FILTER_MODES
+            mode = str(mode or "all")
+            if mode not in GAME_FILTER_MODES:
+                return {"ok": False, "error": f"неизвестный режим: {mode}"}
+            self.cfg["game_filter_mode"] = mode
+            config.save(self.cfg)
+            if self.enabled:
+                self.enable()
+            _log(f"game_filter_mode -> {mode}")
+            return {**self.get_settings(), "ok": True, "message": f"Game Filter: {mode}"}
+        except Exception as e:  # noqa: BLE001
+            _log(f"game_filter_mode error: {e}")
+            return {"ok": False, "error": str(e)}
+
+    def set_game_filter_range(self, proto: str = "tcp", value: str = "") -> dict:
+        """Диапазон портов Game Filter (tcp/udp): '1024-65535' или '1024-1934,1936-65535'."""
+        try:
+            from .strategies import valid_port_range, DEFAULT_GAME_RANGE
+            proto = str(proto or "").lower()
+            if proto not in ("tcp", "udp"):
+                return {"ok": False, "error": f"неизвестный протокол: {proto}"}
+            norm = valid_port_range(str(value or ""))
+            if not norm:
+                return {"ok": False, "error": "неверный диапазон: пример 1024-65535"}
+            self.cfg[f"game_filter_{proto}_range"] = norm
+            config.save(self.cfg)
+            if self.enabled:
+                self.enable()
+            _log(f"game_filter_{proto}_range -> {norm}")
+            return {**self.get_settings(), "ok": True, "message": f"{proto.upper()}: {norm}"}
+        except Exception as e:  # noqa: BLE001
+            _log(f"game_filter_range error: {e}")
+            return {"ok": False, "error": str(e)}
 
     def set_ipset_mode(self, mode: str = "loaded") -> dict:
         """Режим IPSet-фильтра: loaded / none / any (как zapret service.bat → IPSet Filter)."""
@@ -2023,17 +2108,6 @@ class Api:
     def start_deep_search(self) -> None:
         if self._searching:
             return
-        # Глубокая генерация стратегий работает с аргументами winws 1.x (--dpi-desync).
-        # Со стратегиями zapret 2.0.0 (winws2, --lua-desync) она несовместима —
-        # временно выключена, чтобы не плодить заведомо битые свои стратегии.
-        try:
-            from . import strategies as _st
-            if _st.is_zapret2():
-                self._push("onError", "Глубокая генерация стратегий пока недоступна "
-                                      "на ядре zapret 2.0 — используйте обычный поиск.")
-                return
-        except Exception:  # noqa: BLE001
-            pass
         self._searching = True
         self._cancel.clear()
         threading.Thread(target=self._run_deep, daemon=True).start()

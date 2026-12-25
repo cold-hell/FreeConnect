@@ -19,6 +19,12 @@ DEFAULTS: dict[str, Any] = {
     "game_filter": True,    # игровой фильтр: UDP 1024-65535 + ipset + STUN-фейк.
                         # Включён по умолчанию — так же, как «Game Filter» в zapret,
                         # иначе EU-серверы (FACEIT и любые европейские) не открываются
+    # Game Filter (zapret 2.0.0): какие протоколы покрывать, когда game_filter включён.
+    # all — TCP и UDP; tcp — только TCP; udp — только UDP. Диапазоны — как в service.bat
+    # (формат: 1024-65535 или 1024-1934,1936-65535).
+    "game_filter_mode": "all",
+    "game_filter_tcp_range": "1024-65535",
+    "game_filter_udp_range": "1024-65535",
     "doh": False,           # DNS-over-HTTPS: шифровать DNS, обходить DNS-подмену (опция)
     # Замена активных фейков (аналог «Replace active fakes» в zapret 1.10.4):
     # имя файла из runtime/bin. Пусто = как в стратегии (ничего не переопределяем).
