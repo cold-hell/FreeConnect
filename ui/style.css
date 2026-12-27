@@ -116,7 +116,7 @@ body.frameless .titlebar-drag{right:180px}
 body.frameless .splash:not(.hide) ~ .win-controls{opacity:0;pointer-events:none}
 
 /* Hero */
-.hero{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:26px}
+.hero{flex:1 0 auto;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:20px;padding:4px 0 12px}
 .power{position:relative;width:250px;height:250px;display:grid;place-items:center}
 /* Ударная волна от попадания */
 .shock{position:absolute;width:150px;height:150px;border-radius:50%;border:3px solid var(--accent);
@@ -595,6 +595,18 @@ body.frameless .splash:not(.hide) ~ .win-controls{opacity:0;pointer-events:none}
   background:rgba(255,255,255,.05);border:1px solid var(--panel-brd);color:var(--txt);
   font:inherit;font-size:13px;cursor:pointer;outline:none;transition:.18s}
 .select:hover,.select:focus{border-color:var(--accent)}
+/* --- Настройки: группы и единая колонка контролов (селекты/поля/кнопки) --- */
+.settings-group{padding:1px 0 5px}
+.settings-group + .settings-group{margin-top:8px;padding-top:13px;border-top:1px solid rgba(255,255,255,.07)}
+.settings-group-title{font-size:10.5px;font-weight:700;letter-spacing:1.1px;text-transform:uppercase;
+  color:var(--accent2);opacity:.85;margin:0 0 3px}
+.settings-group .toggle-row:last-child,
+.settings-group .settings-row:last-child{padding-bottom:5px}
+.settings-ctl{flex:0 0 auto;width:200px;display:flex;flex-direction:column;gap:6px;align-items:stretch}
+.settings-ctl .input{width:100%;box-sizing:border-box;height:34px;padding:7px 10px}
+.settings-row .select{width:200px;max-width:200px;height:34px;padding:7px 10px}
+.settings-row .settings-label small{max-width:230px}
+.settings-ctl .btn.small{width:100%;padding:10px 14px;transform:translateY(-2px)}
 .input{flex:0 0 auto;padding:8px 10px;border-radius:10px;
   background:rgba(255,255,255,.05);border:1px solid var(--panel-brd);color:var(--txt);
   font:inherit;font-size:13px;outline:none;transition:.18s}

@@ -348,6 +348,7 @@ class Api:
         self.engine = Engine()
         self.cfg = config.load()
         self.enabled = False
+        self._boot_ok = False    # JS подтвердил загрузку интерфейса
         self.strategy_name: str | None = self.cfg.get("strategy")
         self.working: list[dict] = self.cfg.get("working", [])
         self._cancel = threading.Event()
@@ -665,17 +666,23 @@ class Api:
                 self._save()
             _log(f"autoconnect check: autostart_mode={self.autostart_mode} "
                  f"auto_enable={auto} strategy={self.strategy_name}")
-            if self.autostart_mode and auto and self.strategy_name:
+            # Автовключение — при ЛЮБОМ запуске (ярлык/панель задач/задача/установщик),
+            # если включён auto_enable. Раньше было только при запуске с --tray, из-за
+            # чего «приложение открылось, а обход выключен».
+            if auto and self.strategy_name:
                 # На свежей загрузке WinDivert-драйвер/сеть могут быть не готовы —
                 # winws падает кодом 1. Ретраим с паузой, пока не поднимется.
-                for attempt in range(1, 6):
+                for attempt in range(1, 7):
                     _log(f"autoconnect attempt {attempt}…")
                     self.enable()
                     if self.enabled:
                         break
                     _log(f"autoconnect attempt {attempt} failed")
-                    time.sleep(4)
-                _log(f"autoconnect: enabled={self.enabled}")
+                    time.sleep(min(2 * attempt, 6))
+                _log(f"autoconnect: enabled={self.enabled} (+{time.time() - _RUN_T0:.1f}s)")
+                if not self.enabled:
+                    threading.Thread(target=self._autoconnect_retry, daemon=True,
+                                     name="autoconnect-retry").start()
             # VPN-для-Discord: если пользователь оставил туннель включённым (A1 —
             # держим, пока сам не выключит), поднимаем его при старте. Best-effort:
             # нет бинарника/серверов/прав — просто пропускаем, обход winws не страдает.
@@ -707,7 +714,7 @@ class Api:
         p = dict(self._diag_progress)
         p["pct"], p["done"] = 100, True
         self._diag_progress = p
-        _log("diagnostics done")
+        _log(f"diagnostics done (+{time.time() - _RUN_T0:.1f}s)")
         # Обновление стратегий из upstream — в ФОНЕ (20 сетевых запросов не должны
         # задерживать автоподключение). Свежий набор применится со следующего старта.
         threading.Thread(target=self._bg_update_strategies, daemon=True).start()
@@ -866,9 +873,10 @@ class Api:
 
     def on_gui_ready(self) -> None:
         """Вызывается pywebview В ОТДЕЛЬНОМ ПОТОКЕ уже после старта GUI-цикла."""
-        _log("GUI READY (webview loaded, gui-loop started)")
+        _log(f"GUI READY (webview loaded, gui-loop started, +{time.time() - _RUN_T0:.1f}s)")
         if not self.tray_enabled:
             return
+        _recenter_window()          # pywebview-окно меньше запрошенного — центрируем по факту
         _log("gui ready -> start_tray")
         self.start_tray()
         _log("tray started")
@@ -888,6 +896,66 @@ class Api:
         except Exception as e:  # noqa: BLE001
             _log(f"tray failed: {e}")
             self.tray = None
+
+    def _autoconnect_retry(self) -> None:
+        """Автовключение не удалось при старте (драйвер/сеть ещё не готовы) — не
+        сдаёмся навсегда: пробуем в фоне до ~3 минут."""
+        try:
+            deadline = time.time() + 180
+            n = 0
+            while time.time() < deadline and not self.enabled:
+                time.sleep(15)
+                if self.enabled or self._searching:
+                    return
+                n += 1
+                _log(f"autoconnect retry {n}…")
+                try:
+                    self.enable()
+                except Exception as e:  # noqa: BLE001
+                    _log(f"autoconnect retry err: {e}")
+                if self.enabled:
+                    _log(f"autoconnect: enabled после повтора (+{time.time() - _RUN_T0:.1f}s)")
+                    if self.tray:
+                        try:
+                            self.tray.set_active(True)
+                        except Exception:  # noqa: BLE001
+                            pass
+                    self._push("onExternalState", self._state())
+                    return
+            if not self.enabled:
+                _log("autoconnect: не удалось включить после всех попыток")
+        except Exception as e:  # noqa: BLE001
+            _log(f"autoconnect retry failed: {e}")
+
+    def boot_ok(self) -> bool:
+        """JS подтвердил: интерфейс загружен (сплэш убран)."""
+        self._boot_ok = True
+        _log(f"JS BOOT OK (интерфейс загружен, +{time.time() - _RUN_T0:.1f}s)")
+        return True
+
+    def _on_external_show(self) -> None:
+        """Второй экземпляр попросил показать окно (клик по закреплённой иконке).
+        Если старт ещё не подтверждён (JS не дошёл до конца загрузки) — перезагружаем
+        страницу: это лечит «зависший» старт."""
+        try:
+            w = self._win or self._window()
+            if w is None:
+                return
+            if not getattr(self, "_boot_ok", False):
+                try:
+                    w.load_url(str(_ui_dir() / "index.html"))
+                    _log("show signal: страница перезагружена (boot не подтверждён)")
+                except Exception as e:  # noqa: BLE001
+                    _log(f"show signal: reload failed: {e}")
+            w.show()
+            w.restore()
+            try:
+                self._push("onExternalState", self._state())
+            except Exception:  # noqa: BLE001
+                pass
+            _log("show signal: окно показано")
+        except Exception as e:  # noqa: BLE001
+            _log(f"show signal error: {e}")
 
     def _tray_show(self) -> None:
         try:
@@ -2630,6 +2698,153 @@ class Api:
 _SINGLE_INSTANCE_HANDLE = None
 
 
+_SHOW_EVENT_NAME = "Local\\FreeConnect_ShowWindow_v1"
+_SHOW_EVENT_HANDLE = None
+_RUN_T0 = 0.0
+
+
+def _create_show_event():
+    """Именованное событие «показать окно» (первый экземпляр его слушает)."""
+    global _SHOW_EVENT_HANDLE
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        k32.CreateEventW.restype = ctypes.c_void_p
+        k32.CreateEventW.argtypes = [ctypes.c_void_p, ctypes.c_int,
+                                     ctypes.c_int, ctypes.c_wchar_p]
+        h = k32.CreateEventW(None, False, False, _SHOW_EVENT_NAME)  # auto-reset
+        if h:
+            _SHOW_EVENT_HANDLE = h
+            return h
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def _signal_show_window() -> bool:
+    """Второй экземпляр: попросить уже запущенное приложение показать окно."""
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        k32.OpenEventW.restype = ctypes.c_void_p
+        k32.OpenEventW.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_wchar_p]
+        h = k32.OpenEventW(0x0002, False, _SHOW_EVENT_NAME)  # EVENT_MODIFY_STATE
+        if not h:
+            return False
+        k32.SetEvent.argtypes = [ctypes.c_void_p]
+        k32.CloseHandle.argtypes = [ctypes.c_void_p]
+        k32.SetEvent(h)
+        k32.CloseHandle(h)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _show_signal_watcher(api) -> None:
+    """Фоновый поток первого экземпляра: ждёт сигнал «показать окно» и показывает."""
+    h = _SHOW_EVENT_HANDLE
+    if not h:
+        return
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        k32.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+        k32.WaitForSingleObject.restype = ctypes.c_uint32
+        while True:
+            r = k32.WaitForSingleObject(h, 1000)
+            if r == 0:
+                try:
+                    api._on_external_show()
+                except Exception as e:  # noqa: BLE001
+                    _log(f"show watcher error: {e}")
+    except Exception as e:  # noqa: BLE001
+        _log(f"show watcher failed: {e}")
+
+
+def _recenter_window() -> None:
+    """Точное центрирование по ФАКТИЧЕСКОМУ размеру окна.
+
+    pywebview задаёт Size=600x920 до снятия рамки, а frameless-окно получается
+    меньше (на этой машине 584x881) — поэтому по запрошенному размеру центр
+    смещён на ~8/20 px. Здесь берём реальный rect и ставим окно ровно по центру
+    рабочей области (без панели задач).
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        u = ctypes.windll.user32
+        hwnd = 0
+        for _i in range(15):                       # окно могло ещё не появиться/не получить заголовок
+            hwnd = u.FindWindowW(None, "FreeConnect")
+            if hwnd:
+                break
+            time.sleep(0.2)
+        if not hwnd:
+            _log("recenter: окно 'FreeConnect' не найдено")
+            return
+        r = wintypes.RECT()
+        ok = u.GetWindowRect(hwnd, ctypes.byref(r))
+        if not ok:
+            _log(f"recenter: GetWindowRect не сработал (hwnd={hwnd})")
+            return
+        w, h = r.right - r.left, r.bottom - r.top
+        wa = wintypes.RECT()
+        u.SystemParametersInfoW(0x0030, 0, ctypes.byref(wa), 0)  # SPI_GETWORKAREA
+        x = wa.left + (wa.right - wa.left - w) // 2
+        y = wa.top + (wa.bottom - wa.top - h) // 2
+        SWP_NOSIZE, SWP_NOZORDER, SWP_NOACTIVATE = 0x0001, 0x0004, 0x0010
+        res = u.SetWindowPos(hwnd, 0, x, y, 0, 0,
+                             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE)
+        _log(f"recenter: hwnd={hwnd} окно {w}x{h} -> ({x},{y}) ok={bool(res)} err={ctypes.GetLastError()}")
+    except Exception as e:  # noqa: BLE001
+        _log(f"recenter failed: {e}")
+
+
+def _centered_geometry():
+    """(width, height, x, y) в логических px — окно по центру рабочей области.
+
+    Учитываем DPI-масштаб: pywebview ждёт логические px и сам умножает на scale.
+    Рабочую область (без панели задач) берём у ОСНОВНОГО монитора.
+    None — если не удалось определить (тогда позиция по умолчанию pywebview).
+    """
+    W, H = 600, 920
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class RECT(ctypes.Structure):
+            _fields_ = [("left", ctypes.c_long), ("top", ctypes.c_long),
+                        ("right", ctypes.c_long), ("bottom", ctypes.c_long)]
+
+        class MONITORINFO(ctypes.Structure):
+            _fields_ = [("cbSize", ctypes.c_ulong), ("rcMonitor", RECT),
+                        ("rcWork", RECT), ("dwFlags", ctypes.c_ulong)]
+
+        user32 = ctypes.windll.user32
+        hmon = user32.MonitorFromPoint(wintypes.POINT(0, 0), 1)  # MONITOR_DEFAULTTOPRIMARY
+        mi = MONITORINFO()
+        mi.cbSize = ctypes.sizeof(MONITORINFO)
+        if not user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
+            return None
+        wa = mi.rcWork
+        pw, ph = wa.right - wa.left, wa.bottom - wa.top
+        try:
+            dpi = int(user32.GetDpiForSystem())
+        except Exception:  # noqa: BLE001
+            dpi = 96
+        scale = (dpi or 96) / 96.0
+        lw, lh = pw / scale, ph / scale
+        left, top = wa.left / scale, wa.top / scale
+        w = min(W, max(480, int(lw) - 16))
+        h = min(H, max(760, int(lh) - 16))
+        x = int(round(left + (lw - w) / 2))
+        y = int(round(top + (lh - h) / 2))
+        return w, h, x, y
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _acquire_single_instance() -> bool:
     """True — мы единственная копия; False — уже запущена другая (надо выйти).
 
@@ -2659,9 +2874,17 @@ def run(argv: list[str] | None = None) -> None:
     # Одна копия на систему. При автообновлении старая версия уже вышла (мьютекс
     # освобождён), поэтому новая копия спокойно стартует; лишний параллельный запуск
     # (установщик + трамплин) — тихо завершится, без второго окна.
+    global _RUN_T0
+    _RUN_T0 = time.time()
     if not _acquire_single_instance():
-        _log("FreeConnect уже запущен — выходим (одна копия)")
+        # Второй запуск (закреплённая иконка на панели задач, ярлык, повторный клик):
+        # не плодим окно, а ПРОСИМ первый экземпляр показать своё (named event).
+        if _signal_show_window():
+            _log("FreeConnect уже запущен — попросил показать окно")
+        else:
+            _log("FreeConnect уже запущен — выходим (одна копия)")
         return
+    _create_show_event()
 
     paths.ensure_dirs()
     # НЕ затираем прошлый лог: сохраняем его в debug.prev.log. Иначе перезапуск (в т.ч.
@@ -2714,13 +2937,21 @@ def run(argv: list[str] | None = None) -> None:
         os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--disable-gpu"
         _log("safe mode: --disable-gpu")
 
-    _log(f"create_window (frameless={api.frameless})")
+    geo = _centered_geometry()
+    if geo:
+        win_w, win_h, win_x, win_y = geo
+        _log(f"create_window (frameless={api.frameless}, {win_w}x{win_h} @ {win_x},{win_y})")
+    else:
+        win_w, win_h, win_x, win_y = 600, 920, None, None
+        _log(f"create_window (frameless={api.frameless}, без геометрии)")
     window = webview.create_window(
         "FreeConnect",
         url=str(index),
         js_api=api,
-        width=600,
-        height=920,
+        width=win_w,
+        height=win_h,
+        x=win_x,
+        y=win_y,
         min_size=(480, 760),
         background_color="#070912",
         frameless=api.frameless,
@@ -2732,6 +2963,8 @@ def run(argv: list[str] | None = None) -> None:
         hidden=minimized,
     )
     api._win = window
+    threading.Thread(target=_show_signal_watcher, args=(api,), daemon=True,
+                     name="show-signal").start()
     if api.tray_enabled:
         try:
             window.events.closing += api.on_closing

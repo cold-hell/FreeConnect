@@ -40,7 +40,10 @@ def set_enabled(enabled: bool) -> bool:
             return False
         return _run([
             "schtasks", "/Create", "/TN", TASK_NAME,
-            "/TR", f'"{exe}" --tray', "/SC", "ONLOGON", "/RL", "HIGHEST", "/F",
+            "/TR", f'"{exe}" --tray', "/SC", "ONLOGON", "/RL", "HIGHEST",
+            # задержка 20 с после входа: даём системе/сети/WebView2 подняться,
+            # иначе на холодном старте автовключение может не успеть
+            "/DELAY", "0000:20", "/F",
         ]) == 0
     return _run(["schtasks", "/Delete", "/TN", TASK_NAME, "/F"]) == 0
 
