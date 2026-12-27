@@ -258,7 +258,7 @@
           <div class="toggle-row toggle-row-with-btn">
             <label class="toggle-text" for="optGameFilter">
               <span>Покрывать игровой трафик</span>
-              <small class="toggle-sub">обход и для игр (порты 1024-65535). Включай, если играешь</small>
+              <small class="toggle-sub">обход и для игр (какие порты — в «Диапазонах портов»). Включай, если играешь</small>
             </label>
             <button class="strat-refresh" id="btnGameUpdate" aria-label="Обновить списки"
                     title="Обновить списки подсетей для игрового обхода"><svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg></button>
@@ -276,11 +276,17 @@
           </div>
           <div class="settings-row">
             <div class="settings-label">Диапазоны портов
-              <small>через запятую: 1024-65535 или 1024-1934,1936-65535</small>
+              <small>порты, которые идут через игровой обход. <b>1024-65535</b> — все порты выше 1023: это значение по умолчанию, поэтому оба поля одинаковые — так и должно быть. Можно сузить до портов игры (кнопка «Порты игр»).</small>
             </div>
             <div class="settings-ctl">
               <input class="input" id="inpGameTcpRange" placeholder="TCP-порты" inputmode="numeric">
               <input class="input" id="inpGameUdpRange" placeholder="UDP-порты" inputmode="numeric">
+              <div class="settings-ctl-btns">
+                <button class="btn ghost small" id="btnGamePortsPreset"
+                        title="Dota 2, CS2, Steam: TCP 27015-27050; UDP 27000-27250 и голос 3478, 4379, 4380">Порты игр</button>
+                <button class="btn ghost small" id="btnGamePortsReset"
+                        title="Вернуть все порты выше 1023">Все порты</button>
+              </div>
             </div>
           </div>
           <!-- IPSet-фильтр (zapret 2.0.0): loaded / none / any — как service.bat → IPSet Filter -->
@@ -354,7 +360,7 @@
           <!-- hosts (как service.bat → Update Hosts File): веб-Телеграм + голос Discord -->
           <div class="settings-row">
             <div class="settings-label">Hosts: Telegram и голос Discord
-              <small>прописать рабочие IP (как «Update Hosts File» в zapret) — помогает веб-Телеграму и голосовому чату</small>
+              <small>прописать рабочие IP — помогает веб-Телеграму и голосовому чату</small>
             </div>
             <div class="settings-ctl">
               <button class="btn ghost small" id="btnHostsApply">Обновить hosts</button>

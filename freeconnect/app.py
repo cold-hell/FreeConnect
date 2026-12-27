@@ -1189,6 +1189,32 @@ class Api:
             _log(f"game_filter_range error: {e}")
             return {"ok": False, "error": str(e)}
 
+    def set_game_filter_ranges(self, tcp: str = "", udp: str = "") -> dict:
+        """Задать оба диапазона Game Filter разом (одна перезагрузка winws2).
+
+        Используется кнопками-пресетами в настройках («Порты игр» / «Все порты»).
+        """
+        try:
+            from .strategies import valid_port_range
+            vals = {}
+            for proto, value in (("tcp", tcp), ("udp", udp)):
+                norm = valid_port_range(str(value or ""))
+                if not norm:
+                    return {"ok": False,
+                            "error": f"неверный диапазон {proto.upper()}: {value}"}
+                vals[proto] = norm
+            self.cfg["game_filter_tcp_range"] = vals["tcp"]
+            self.cfg["game_filter_udp_range"] = vals["udp"]
+            config.save(self.cfg)
+            if self.enabled:
+                self.enable()
+            _log(f"game_filter_ranges -> tcp={vals['tcp']} udp={vals['udp']}")
+            return {**self.get_settings(), "ok": True,
+                    "message": f"TCP: {vals['tcp']}, UDP: {vals['udp']}"}
+        except Exception as e:  # noqa: BLE001
+            _log(f"game_filter_ranges error: {e}")
+            return {"ok": False, "error": str(e)}
+
     def set_ipset_mode(self, mode: str = "loaded") -> dict:
         """Режим IPSet-фильтра: loaded / none / any (как zapret service.bat → IPSet Filter)."""
         try:

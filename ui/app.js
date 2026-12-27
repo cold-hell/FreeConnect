@@ -598,6 +598,28 @@ function wireGameRange(id, proto){
 }
 wireGameRange("#inpGameTcpRange","tcp");
 wireGameRange("#inpGameUdpRange","udp");
+const GAME_PORTS_PRESET={tcp:"27015-27050",udp:"27000-27250,3478,4379,4380"};
+function setGamePortRanges(tcp, udp, note){
+  const apply=(r)=>{
+    if(r && r.ok!==false){
+      if($("#inpGameTcpRange")) $("#inpGameTcpRange").value=r.game_filter_tcp_range||tcp;
+      if($("#inpGameUdpRange")) $("#inpGameUdpRange").value=r.game_filter_udp_range||udp;
+      toast(note,"ok");
+    } else { toast((r&&r.error)||"Не удалось применить порты","warn"); }
+    return r;
+  };
+  try{
+    if(api().set_game_filter_ranges) return Promise.resolve(api().set_game_filter_ranges(tcp,udp)).then(apply).catch(()=>{});
+    // старый бэкенд без батч-метода — два одиночных вызова
+    return Promise.resolve(api().set_game_filter_range("tcp",tcp))
+      .then(()=>api().set_game_filter_range("udp",udp)).then(apply).catch(()=>{});
+  }catch(e){ return Promise.resolve(); }
+}
+if($("#btnGamePortsPreset")) $("#btnGamePortsPreset").onclick=()=>setGamePortRanges(
+  GAME_PORTS_PRESET.tcp, GAME_PORTS_PRESET.udp,
+  "Порты игр: TCP 27015-27050 · UDP 27000-27250 + голос (Dota 2 / CS2 / Steam)");
+if($("#btnGamePortsReset")) $("#btnGamePortsReset").onclick=()=>setGamePortRanges(
+  "1024-65535", "1024-65535", "Все порты: 1024-65535 (по умолчанию)");
 if($("#btnHostsApply")) $("#btnHostsApply").onclick=async()=>{
   const btn=$("#btnHostsApply"); if(btn) btn.disabled=true;
   try{

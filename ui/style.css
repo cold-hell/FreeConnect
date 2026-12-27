@@ -607,6 +607,8 @@ body.frameless .splash:not(.hide) ~ .win-controls{opacity:0;pointer-events:none}
 .settings-row .select{width:200px;max-width:200px;height:34px;padding:7px 10px}
 .settings-row .settings-label small{max-width:230px}
 .settings-ctl .btn.small{width:100%;padding:10px 14px;transform:translateY(-2px)}
+.settings-ctl-btns{display:flex;gap:6px}
+.settings-ctl-btns .btn.small{width:auto;flex:1 1 0;min-width:0;padding:8px 6px;font-size:11px;transform:none}
 .input{flex:0 0 auto;padding:8px 10px;border-radius:10px;
   background:rgba(255,255,255,.05);border:1px solid var(--panel-brd);color:var(--txt);
   font:inherit;font-size:13px;outline:none;transition:.18s}
