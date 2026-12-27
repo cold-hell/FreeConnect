@@ -6,13 +6,56 @@
   - C:\\FreeConnect\\runtime  winws.exe + WinDivert + lists + strategies.json
 Первый запуск разворачивает runtime в C:\\FreeConnect\\runtime (см. app._provision_runtime).
 """
+import os
+from pathlib import Path
+
 from PyInstaller.utils.hooks import collect_submodules
+
+_RUNTIME_SRC = Path(os.environ.get("FC_RUNTIME_SRC", r"C:\FreeConnect\runtime"))
+
+
+def _runtime_datas():
+    """Файлы рантайма для бандла — БЕЗ личного и отладочного мусора.
+
+    Раньше `datas` тянул весь рабочий C:\\FreeConnect\\runtime как есть, и в
+    установщик для новых пользователей уезжали:
+      * singbox*.json, scratch-probe.json, route-check.json — конфиги VPN-зондов
+        (в них сервер/пароль VPN владельца сборки!);
+      * tgws_prev/ — прошлая (старая) копия ядра обхода Telegram;
+      * *.bak*, *.backup, *_checked.txt, ipset-all.test-backup.txt — бэкапы/отметки;
+      * bin\\winws.exe — старое ядро zapret 1.x (нужен только winws2.exe);
+      * __pycache__.
+    Остальное (winws2, WinDivert, списки, lua, tgws, strategies.json, hosts,
+    MicrosoftEdgeWebview2Setup.exe, ACTIVE_*.bin) кладём как раньше.
+    """
+    out = []
+    if not _RUNTIME_SRC.is_dir():
+        return out
+    for p in sorted(_RUNTIME_SRC.rglob("*")):
+        if p.is_dir():
+            continue
+        rel = p.relative_to(_RUNTIME_SRC)
+        parts = [x.lower() for x in rel.parts]
+        name = rel.name.lower()
+        if "__pycache__" in parts or "tgws_prev" in parts:
+            continue
+        if name.endswith(".json") and (name.startswith("singbox")
+                                       or name in ("route-check.json", "scratch-probe.json")):
+            continue
+        if ".bak" in name or name.endswith(".backup") or name.endswith("_checked.txt") \
+                or name == "ipset-all.test-backup.txt":
+            continue
+        if name == "winws.exe":
+            continue
+        out.append((str(p), str(Path("runtime") / rel.parent)))
+    return out
+
 
 datas = [
     ('ui', 'ui'),
     # встроенный ipset для игрового фильтра (как «Update IPSet List» в zapret)
     ('data', 'data'),
-    (r'C:\FreeConnect\runtime', 'runtime'),
+    *_runtime_datas(),
 ]
 
 hiddenimports = []
