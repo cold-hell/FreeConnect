@@ -1,9 +1,9 @@
-﻿; Установщик FreeConnect (Inno Setup).
+; Установщик FreeConnect (Inno Setup).
 ; Собирает dist\FreeConnect.exe в один инсталлятор с ярлыками и деинсталлятором.
 ; Сборка: ISCC.exe installer\FreeConnect.iss  ->  installer\Output\FreeConnect-Setup.exe
 
 #define MyAppName "FreeConnect"
-#define MyAppVersion "0.6.9"
+#define MyAppVersion "1.0.0"
 #define MyAppPublisher "FreeConnect"
 #define MyAppExeName "FreeConnect.exe"
 

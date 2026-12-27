@@ -1,4 +1,4 @@
-﻿# Публикация FreeConnect 0.5.0 (GitHub + зеркало SourceCraft)
+﻿# Публикация FreeConnect 1.0.0 (GitHub + зеркало SourceCraft)
 #
 # Запуск (токены передаются параметрами, нигде не сохраняются):
 #   .\tools\publish_release.ps1 -GitHubToken "ghp_..." -SourceCraftToken "..."
@@ -8,7 +8,7 @@
 #   -SkipMirror   — только GitHub
 #   -DryRun       — показать план, ничего не менять
 #
-# Требования: коммит с версией 0.5.0 и тег v0.5.0 уже созданы локально,
+# Требования: коммит с версией 1.0.0 и тег v1.0.0 уже созданы локально,
 # установщик собран: installer\Output\FreeConnect-Setup.exe
 
 [CmdletBinding()]
@@ -34,7 +34,7 @@ function Invoke-Git {
     $tmp = Join-Path $env:TEMP ("gitout-" + [guid]::NewGuid().ToString("N").Substring(0, 6))
     $errFile = "$tmp.err"; $outFile = "$tmp.out"
     # Start-Process -ArgumentList склеивает массив пробелами, поэтому аргументы с
-    # пробелами ("-m", "Установщик FreeConnect 0.5.0") передаём одной строкой с кавычками.
+    # пробелами ("-m", "Установщик FreeConnect 1.0.0") передаём одной строкой с кавычками.
     $argLine = (@($GitArgs | ForEach-Object { '"' + ([string]$_).Replace('"', '\"') + '"' }) -join " ")
     $p = Start-Process -FilePath $Git -ArgumentList $argLine -WorkingDirectory $WorkDir -Wait -NoNewWindow -PassThru `
         -RedirectStandardError $errFile -RedirectStandardOutput $outFile
@@ -66,8 +66,8 @@ $Git = Join-Path (Split-Path -Parent $RepoRoot) "tools\MinGit\cmd\git.exe"
 if (-not (Test-Path $Git)) { $Git = "git" }
 
 $Setup = Join-Path $RepoRoot "installer\Output\FreeConnect-Setup.exe"
-$Tag = "v0.5.0"
-$Version = "0.5.0"
+$Tag = "v1.0.0"
+$Version = "1.0.0"
 
 function Info($m) { Write-Host "[*] $m" -ForegroundColor Cyan }
 function Ok($m)   { Write-Host "[+] $m" -ForegroundColor Green }
@@ -123,7 +123,7 @@ if (-not $SkipGitHub) {
         # тело релиза (важно: Get-Content -Raw возвращает строку, но в ветке if это надо
         # зафиксировать явно — иначе в $body попадает лишний объект FileInfo и GitHub
         # отвечает 422 «Invalid request»)
-        $bodyFile = Join-Path $RepoRoot ".git\RELEASE_BODY_050.md"
+        $bodyFile = Join-Path $RepoRoot ".git\RELEASE_BODY_100.md"
         $body = ""
         if (Test-Path $bodyFile) { $body = [string](Get-Content -LiteralPath $bodyFile -Raw -Encoding UTF8) }
         if ($body -notmatch [regex]::Escape($sha)) {
