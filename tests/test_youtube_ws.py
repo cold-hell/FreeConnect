@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 
 from freeconnect import paths, strategies
 
@@ -77,10 +78,22 @@ class TestYouTubeWS(unittest.TestCase):
 
 
 class TestRealtStrategies(unittest.TestCase):
-    """Проверка на реальном runtime/strategies.json (формат zapret2)."""
+    """Проверка на реальном strategies.json (формат zapret2).
+
+    Локально берём runtime-файл C:\\FreeConnect\\runtime\\strategies.json,
+    а в CI его нет — используем тот же список из data/strategies.json (он в репозитории).
+    """
+
+    def _strategies_file(self) -> Path:
+        if paths.STRATEGIES_JSON.is_file():
+            return paths.STRATEGIES_JSON
+        fallback = Path(__file__).resolve().parent.parent / "data" / "strategies.json"
+        if fallback.is_file():
+            return fallback
+        self.skipTest("нет strategies.json ни в runtime, ни в data/")
 
     def test_loaded_strategies_have_yt_ws(self):
-        sts = strategies.load_strategies(include_custom=False)
+        sts = strategies.load_strategies(path=self._strategies_file(), include_custom=False)
         self.assertGreaterEqual(len(sts), 24)
         names = {s.name for s in sts}
         self.assertIn("ALT14", names)
