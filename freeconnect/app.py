@@ -56,6 +56,9 @@ def _provision_runtime() -> None:
         # но ДОКИДЫВАЕМ новые файлы бандла (напр. sing-box.exe для VPN), иначе фича
         # не появится у тех, кто ставит апдейт поверх готового C:\FreeConnect\runtime.
         _provision_missing(src)
+        # Апгрейд со старой версии (winws 1.x): strategies.json старого формата
+        # остался бы, и winws2 печатал бы справку и выходил с кодом 1.
+        _refresh_old_runtime(src)
         _ensure_strategy_blobs()
         return
     if not src.is_dir():
@@ -88,6 +91,50 @@ def _ensure_strategy_blobs() -> None:
             _log(f"provision: докинуто фолбэк-блобов: {n}")
     except Exception as e:  # noqa: BLE001
         _log(f"provision blobs failed: {e}")
+
+
+def _refresh_old_runtime(src: Path) -> None:
+    """Обновление поверх старой версии (zapret 1.x / winws.exe → 2.0.0 / winws2).
+
+    `_provision_missing` не перезаписывает существующие файлы, поэтому у тех, кто
+    ставит 1.x поверх старой установки, остаются СТАРЫЕ strategies.json и lua —
+    новый winws2 получает несовместимые аргументы, печатает справку и выходит
+    с кодом 1 («winws завершился сразу (код 1) — --in-range=...»).
+
+    Поэтому, если strategies.json не в формате zapret2, перезаписываем из бандла
+    поставляемые файлы: strategies.json, lua/*, lists/*.txt (кроме *-user*).
+    """
+    try:
+        from . import strategies as _st
+        if _st.is_zapret2():
+            return
+    except Exception:  # noqa: BLE001
+        return
+    import shutil
+    n = 0
+    try:
+        shutil.copy2(src / "strategies.json", paths.STRATEGIES_JSON)
+        n += 1
+    except Exception as e:  # noqa: BLE001
+        _log(f"runtime refresh: strategies.json failed: {e}")
+        return
+    for sub in ("lua", "lists"):
+        d = src / sub
+        if not d.is_dir():
+            continue
+        for f in d.iterdir():
+            if not f.is_file():
+                continue
+            if sub == "lists" and "-user" in f.name.lower():
+                continue          # пользовательские списки — не трогаем
+            try:
+                dst = paths.RUNTIME_DIR / sub / f.name
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(f, dst)
+                n += 1
+            except Exception as e:  # noqa: BLE001
+                _log(f"runtime refresh: {sub}/{f.name} failed: {e}")
+    _log(f"runtime refresh: старый формат (winws1) → обновлено {n} файлов из бандла")
 
 
 def _provision_missing(src: Path) -> None:
