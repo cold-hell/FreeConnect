@@ -1,12 +1,17 @@
 # -*- coding: utf-8 -*-
-"""Cloudflare WARP — бесплатный WireGuard-туннель (как wgcf), автонастройка без участия пользователя.
+"""Cloudflare WARP через AmneziaWG-обфускацию (mihomo) — автонастройка без участия пользователя.
+
+Почему mihomo, а не sing-box: обычный WireGuard до WARP на сетях с ТСПУ режется
+(handshake без ответа на всех портах), а AmneziaWG-обфускация (junk-пакеты jc/jmin/jmax
++ маскировка первого пакета под QUIC i1) проходит. mihomo (Clash.Meta) умеет
+amnezia-wg-option; у sing-box этого нет.
 
 Схема:
   1. Генерим X25519-ключ, регистрируем устройство через Android-API 1.1.1.1
      (POST https://api.cloudflareclient.com/v0a5641/reg), включаем warp_enabled.
   2. Из ответа берём peer public_key, адрес интерфейса и endpoint.
-  3. Поднимаем sing-box (он в комплекте) с TUN-инбаундом и wireguard-endpoint'ом;
-     весь трафик (route.final=warp) идёт через Cloudflare.
+  3. Поднимаем mihomo с TUN-инбаундом и wireguard-прокси с amnezia-wg-option;
+     весь трафик (rules MATCH,WARP) идёт через Cloudflare.
 Пользователь только ставит тумблер «Cloudflare WARP» в настройках.
 """
 from __future__ import annotations
@@ -24,8 +29,18 @@ from . import paths
 API = "https://api.cloudflareclient.com/v0a5641"
 UA = "1.1.1.1/6.38.9-5641 (Android 16.0.0)"
 CFVER = "a-6.38.9-5641"
-TUN_NAME = "warp0"
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+
+# Маска первого пакета (QUIC Initial) из шаблона генератора WARP-конфигов.
+I1 = "<b 0xc800000001018800002b45615e996de27ff5ec5f583061ab38eac69fd8fec356802847cd1c7c15a87402bb0a433d4054defedc066e>"
+
+# Порядок перебора endpoint'ов (проверенный 162.159.192.1:4500 + запасные).
+CANDIDATES = [
+    ("162.159.192.1", 4500),
+    ("162.159.192.1", 2408),
+    ("162.159.192.8", 2408),
+    ("162.159.195.1", 4500),
+]
 
 _proc = None
 _logf = None
@@ -112,7 +127,7 @@ def ensure_config(cfg: dict, log=_log) -> dict:
     """Возвращает конфиг WARP из cfg или регистрирует новый (сохраняя в cfg)."""
     w = cfg.get("warp")
     if isinstance(w, dict) and w.get("private_key") and w.get("peer_public_key") \
-            and w.get("endpoint_ip") and w.get("address_v4"):
+            and w.get("address_v4"):
         return w
     log("warp: регистрирую устройство в Cloudflare…")
     w = register()
@@ -122,36 +137,64 @@ def ensure_config(cfg: dict, log=_log) -> dict:
     return w
 
 
-def build_singbox_config(w: dict) -> dict:
-    """Конфиг sing-box 1.13: TUN -> wireguard endpoint (весь трафик в WARP)."""
-    return {
-        "log": {"level": "warn"},
-        "dns": {"servers": [{"tag": "cf", "type": "udp", "server": "1.1.1.1"}], "final": "cf"},
-        "inbounds": [{
-            "type": "tun", "tag": "tun-in", "interface_name": TUN_NAME,
-            "address": ["172.19.0.1/30"], "auto_route": True,
-            "strict_route": False, "stack": "system",
-        }],
-        "endpoints": [{
-            "type": "wireguard", "tag": "warp", "mtu": 1280,
-            "address": [str(w.get("address_v4") or "172.16.0.2") + "/32"],
-            "private_key": w.get("private_key", ""),
-            "peers": [{
-                "address": w.get("endpoint_ip", ""),
-                "port": int(w.get("endpoint_port") or 2408),
-                "public_key": w.get("peer_public_key", ""),
-                "allowed_ips": ["0.0.0.0/0", "::/0"],
-            }],
-        }],
-        "route": {
-            "rules": [], "final": "warp", "auto_detect_interface": True,
-            "default_domain_resolver": {"server": "cf"},
-        },
-    }
+def build_mihomo_config(w: dict, host: str, port: int) -> str:
+    """YAML для mihomo: TUN -> wireguard c amnezia-wg-option -> весь трафик в WARP."""
+    v4 = str(w.get("address_v4") or "172.16.0.2")
+    v6 = str(w.get("address_v6") or "")
+    ipv6_line = ("    ipv6: %s\n" % v6) if v6 else ""
+    return (
+        "mixed-port: 7890\n"
+        "allow-lan: false\n"
+        "mode: rule\n"
+        "log-level: warning\n"
+        "ipv6: false\n"
+        "\n"
+        "dns:\n"
+        "  enable: true\n"
+        "  listen: 127.0.0.1:1053\n"
+        "  nameserver:\n"
+        "    - 1.1.1.1\n"
+        "  proxy-server-nameserver:\n"
+        "    - 1.1.1.1\n"
+        "\n"
+        "tun:\n"
+        "  enable: true\n"
+        "  stack: system\n"
+        "  auto-route: true\n"
+        "  auto-detect-interface: true\n"
+        "  strict-route: false\n"
+        "  dns-hijack:\n"
+        "    - any:53\n"
+        "\n"
+        "proxies:\n"
+        "  - name: WARP\n"
+        "    type: wireguard\n"
+        "    server: %s\n"
+        "    port: %d\n"
+        "    ip: %s\n"
+        "%s"
+        "    private-key: %s\n"
+        "    public-key: %s\n"
+        "    allowed-ips: ['0.0.0.0/0']\n"
+        "    udp: true\n"
+        "    mtu: 1280\n"
+        "    remote-dns-resolve: true\n"
+        "    dns: [1.1.1.1, 1.0.0.1]\n"
+        "    amnezia-wg-option:\n"
+        "      version: 3\n"
+        "      jc: 6\n"
+        "      jmin: 10\n"
+        "      jmax: 50\n"
+        "      i1: %s\n"
+        "\n"
+        "rules:\n"
+        "  - MATCH,WARP\n"
+    ) % (host, int(port), v4, ipv6_line, w.get("private_key", ""),
+         w.get("peer_public_key", ""), I1)
 
 
-def _singbox_exe():
-    return paths.BIN_DIR / "sing-box.exe"
+def _exe():
+    return paths.BIN_DIR / "mihomo.exe"
 
 
 def is_running() -> bool:
@@ -160,38 +203,74 @@ def is_running() -> bool:
     return p is not None and p.poll() is None
 
 
-def start(w: dict, log=_log) -> tuple[bool, str]:
-    """Запускает sing-box с WARP-конфигом. Возвращает (ok, error)."""
+def _start_once(w: dict, host: str, port: int, log=_log) -> tuple[bool, str]:
     global _proc, _logf
-    if is_running():
-        return True, ""
-    exe = _singbox_exe()
+    exe = _exe()
     if not exe.is_file():
-        return False, "sing-box не найден (нет в рантайме)"
+        return False, "mihomo.exe не найден в runtime/bin"
     try:
         paths.ensure_dirs()
-        cfg_path = paths.RUNTIME_DIR / "warp.json"
-        cfg_path.write_text(json.dumps(build_singbox_config(w), ensure_ascii=False, indent=1),
-                            encoding="utf-8")
+        cfg_path = paths.RUNTIME_DIR / "warp.yaml"
+        cfg_path.write_text(build_mihomo_config(w, host, port), encoding="utf-8")
         try:
-            _logf = open(paths.LOG_DIR / "warp.log", "wb")
+            _logf = open(paths.LOG_DIR / "warp.log", "ab")
         except Exception:  # noqa: BLE001
             _logf = None
         _proc = subprocess.Popen(
-            [str(exe), "run", "-c", str(cfg_path)],
+            [str(exe), "-d", str(paths.RUNTIME_DIR), "-f", str(cfg_path)],
             cwd=str(paths.BIN_DIR),
             stdout=(_logf or subprocess.DEVNULL), stderr=subprocess.STDOUT,
             creationflags=CREATE_NO_WINDOW,
         )
-        time.sleep(2.0)
+        time.sleep(1.0)
         if _proc.poll() is not None:
             code = _proc.returncode
             _proc = None
-            return False, f"sing-box завершился (код {code}) — см. logs/warp.log"
-        log("warp: sing-box запущен (TUN %s)" % TUN_NAME)
+            return False, "mihomo завершился (код %s) — см. logs/warp.log" % code
         return True, ""
     except Exception as e:  # noqa: BLE001
-        return False, f"warp: не удалось запустить — {e}"
+        return False, "warp: не удалось запустить — %s" % e
+
+
+def probe(timeout: float = 2.0) -> bool:
+    """Проверка, что трафик реально идёт через WARP (cloudflare trace -> warp=on)."""
+    try:
+        with urllib.request.urlopen("https://www.cloudflare.com/cdn-cgi/trace", timeout=timeout) as r:
+            txt = r.read(4000).decode("utf-8", "ignore")
+        return "warp=on" in txt
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def start(w: dict, log=_log) -> tuple[bool, str]:
+    """Запускает mihomo с AmneziaWG-WARP, перебирая endpoint'ы до рабочего."""
+    global _proc
+    if is_running():
+        return True, ""
+    last_err = ""
+    for host, port in CANDIDATES:
+        ok, err = _start_once(w, host, port, log)
+        if not ok:
+            last_err = err
+            continue
+        # ждём до ~8 с: поднялся ли TUN-туннель и пошёл ли трафик
+        t0 = time.time()
+        ready = False
+        while time.time() - t0 < 8.0:
+            if not is_running():
+                break
+            if probe(1.5):
+                ready = True
+                break
+            time.sleep(0.4)
+        if ready:
+            log("warp: подключён через %s:%d" % (host, port))
+            return True, ""
+        stop()
+        last_err = "WARP не ответил на %s:%d" % (host, port)
+        log("warp: %s — пробую следующий" % last_err)
+    return False, (last_err or "WARP не подключился") + \
+        ". Похоже, провайдер блокирует WARP. Обход оставлен как был."
 
 
 def stop() -> None:
@@ -213,14 +292,3 @@ def stop() -> None:
     except Exception:  # noqa: BLE001
         pass
     _logf = None
-
-
-def probe(timeout: float = 8.0) -> bool:
-    """Проверка, что трафик реально идёт через WARP (cloudflare trace -> warp=on)."""
-    import urllib.request as _u
-    try:
-        with _u.urlopen("https://www.cloudflare.com/cdn-cgi/trace", timeout=timeout) as r:
-            txt = r.read(4000).decode("utf-8", "ignore")
-        return "warp=on" in txt
-    except Exception:  # noqa: BLE001
-        return False
