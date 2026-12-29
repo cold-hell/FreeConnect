@@ -103,6 +103,9 @@ const MockApi = {
   async set_game_filter_mode(m){ this._gfMode=m; return {...await this.get_settings(), ok:true, game_filter_mode:m}; },
   async apply_hosts(){ return {ok:true, entries:59, source:'bundle'}; },
   async set_game_filter_range(p,v){ return {...await this.get_settings(), ok:true}; },
+  async get_settings(){ return {autostart:false, monitor:true, game_filter:true, game_filter_mode:"all", game_filter_tcp_range:"1024-65535", game_filter_udp_range:"1024-65535", ipset_mode:"loaded", doh:false, voice_confirm:false, youtube_ws:"ws-disorder", warp_enabled:!!this._warp}; },
+  async warp_set_enabled(v){ this._warp=!!v; return {ok:true, enabled:!!v}; },
+  async run_diagnostics_now(){ return {ok:true, checks:[{name:"Проверка сетевого драйвера",status:"ok",detail:"мок"},{name:"WinDivert",status:"ok",detail:"мок"}]}; },
   async sites_get(){ return {text:this._sites, count:this._sites.split(/[\s,]+/).filter(x=>x.trim()).length}; },
   async sites_set(text){ this._sites=(text||"").trim(); const c=this._sites.split(/[\s,]+/).filter(x=>x.trim()).length;
     return {ok:true, text:this._sites, count:c, message:"Сохранено сайтов: "+c+" (мок)"}; },
@@ -568,8 +571,44 @@ async function loadSettings(){
     if($("#inpGameUdpRange")) $("#inpGameUdpRange").value=s.game_filter_udp_range||"1024-65535";
     if($("#optDoh")) $("#optDoh").checked=!!s.doh;
     if($("#optVoiceConfirm")) $("#optVoiceConfirm").checked=!!s.voice_confirm;
+    if($("#optWarp")) $("#optWarp").checked=!!s.warp_enabled;
   }catch(e){}
 }
+// --- Cloudflare WARP: тумблер в настройках (регистрация и туннель — автоматически) ---
+if($("#optWarp")) $("#optWarp").onchange=async(e)=>{
+  const el=e.target; el.disabled=true;
+  try{
+    toast(el.checked?"Подключаю Cloudflare WARP…":"Выключаю WARP…","ok");
+    const r=await api().warp_set_enabled(el.checked);
+    if(r && r.ok===false){ el.checked=!el.checked; toast(r.error||"WARP не поднялся","warn"); }
+    else toast(el.checked?"WARP включён — трафик идёт через Cloudflare":"WARP выключен","ok");
+  }catch(err){ el.checked=!el.checked; toast("Ошибка WARP","warn"); }
+  el.disabled=false;
+};
+// --- Диагностика окружения: кнопка в настройках ---
+function _diagEsc(s){ return String(s==null?"":s).replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+const DIAG_ICON={ok:"✓",fixed:"✓",warn:"!",fail:"✕"};
+async function runDiagnosticsNow(){
+  const note=$("#diagNote"), list=$("#diagList");
+  if(!note||!list) return;
+  note.textContent="Проверяю окружение…"; list.innerHTML="";
+  try{
+    const r=await api().run_diagnostics_now();
+    const checks=(r&&r.checks)||[];
+    if(!checks.length){ note.textContent=(r&&r.error)||"Нет результатов"; return; }
+    list.innerHTML=checks.map(c=>{
+      const st=(c.status||"warn");
+      return '<div class="diag-item diag-'+_diagEsc(st)+'"><span class="diag-icon">'+_diagEsc(DIAG_ICON[st]||"•")+'</span>'+
+             '<div><div class="diag-name">'+_diagEsc(c.name)+'</div><div class="diag-detail">'+_diagEsc(c.detail||"")+'</div></div></div>';
+    }).join("");
+    const bad=checks.filter(c=>c.status==="fail"||c.status==="warn").length;
+    note.textContent = bad===0 ? "Всё в порядке — проблем не найдено ("+checks.length+")."
+                              : "Проверено: "+checks.length+" — требуют внимания: "+bad+".";
+  }catch(e){ note.textContent="Не удалось выполнить диагностику: "+e; }
+}
+if($("#runDiagnostics")) $("#runDiagnostics").onclick=()=>{ $("#diagModal").classList.add("show"); runDiagnosticsNow(); };
+if($("#closeDiag")) $("#closeDiag").onclick=()=>$("#diagModal").classList.remove("show");
+if($("#diagRun")) $("#diagRun").onclick=()=>runDiagnosticsNow();
 function wireSetting(id,key){
   const el=$(id); if(!el) return;
   el.addEventListener("change",()=>{ if(api().set_setting) api().set_setting(key, el.checked); });
@@ -1326,9 +1365,12 @@ if($("#checkUpdate")) $("#checkUpdate").onclick=async()=>{
 // ---------- Старт ----------
 function waitReady(){
   // Дожидаемся моста pywebview (до ~6 сек), иначе стартуем на моке (браузер-превью).
+  // Важно: window.pywebview.api иногда появляется РАНЬШЕ, чем у него появляются методы
+  // (start_diagnostics) → раньше уходили в mockStartup и не запускали диагностику/обход.
+  const ready=()=>!!(window.pywebview&&window.pywebview.api&&typeof window.pywebview.api.start_diagnostics==="function");
   return new Promise(res=>{
-    if(window.pywebview&&window.pywebview.api) return res();
-    let n=0; const t=setInterval(()=>{ if((window.pywebview&&window.pywebview.api)||++n>60){clearInterval(t);res();} },100);
+    if(ready()) return res();
+    let n=0; const t=setInterval(()=>{ if(ready()||++n>60){clearInterval(t);res();} },100);
   });
 }
 
@@ -1467,6 +1509,10 @@ async function realStartup(){
   }catch(e){}
   if(window.pywebview && window.pywebview.api && api().start_diagnostics){
     realStartup();                // реальная стартовая автоматизация (фон + опрос)
+  }else if(window.pywebview && window.pywebview.api){
+    // мост есть, но методы ещё не успели появиться — подождём и попробуем снова
+    fmark("waitReady: api без методов, ждём ещё 1.5с");
+    setTimeout(()=>{ if(api().start_diagnostics) realStartup(); else mockStartup(); }, 1500);
   }else{
     mockStartup();                // браузерный превью-режим
   }

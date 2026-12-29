@@ -615,3 +615,13 @@ body.frameless .splash:not(.hide) ~ .win-controls{opacity:0;pointer-events:none}
 .input:hover,.input:focus{border-color:var(--accent)}
 .input::placeholder{color:var(--muted,#8893a8)}
 .select option{background:#111726;color:var(--txt)}
+
+/* --- Модалка диагностики --- */
+.diag-list{margin-top:10px;display:flex;flex-direction:column;gap:6px;max-height:48vh;overflow:auto}
+.diag-item{display:flex;gap:8px;align-items:flex-start;padding:6px 8px;border-radius:8px;background:rgba(255,255,255,.04)}
+.diag-icon{width:16px;text-align:center;font-weight:700;flex:none}
+.diag-ok .diag-icon,.diag-fixed .diag-icon{color:#4ade80}
+.diag-warn .diag-icon{color:#fbbf24}
+.diag-fail .diag-icon{color:#f87171}
+.diag-name{font-size:12.5px}
+.diag-detail{font-size:11px;opacity:.75}

@@ -7,7 +7,9 @@
 """
 from __future__ import annotations
 
+import functools
 import json
+import os
 import subprocess
 import sys
 import urllib.request
@@ -173,3 +175,127 @@ def run_startup(on_step: Callable[..., None]) -> list[Check]:
         results.append(c)
         on_step(i + 1, total, label, c)
     return results
+
+
+# ===================== Полная диагностика (кнопка в настройках) =====================
+# Проверки из service.bat (Run Diagnostics) zapret + наши. Запускаются по требованию.
+
+
+@functools.lru_cache(maxsize=1)
+def _services_upper() -> str:
+    """Список всех служб одним вызовом sc (может быть медленно — кэшируем)."""
+    code, out = _run(["sc", "query", "type=", "service", "state=", "all"], timeout=10.0)
+    return out.upper()
+
+
+def check_intel_connectivity() -> Check:
+    up = _services_upper()
+    if "CONNECTIVITY NETWORK" in up and "INTEL" in up:
+        return Check("Intel Connectivity", "fail",
+                     "служба Intel Connectivity Network Service конфликтует с обходом — отключи её")
+    return Check("Intel Connectivity", "ok", "не найдено")
+
+
+def check_checkpoint() -> Check:
+    up = _services_upper()
+    if "TRACSRVWRAPPER" in up or "EPWD" in up:
+        return Check("Check Point", "fail", "службы Check Point конфликтуют с обходом — удали его")
+    return Check("Check Point", "ok", "не найден")
+
+
+def check_smartbyte() -> Check:
+    if "SMARTBYTE" in _services_upper():
+        return Check("SmartByte", "fail",
+                     "служба SmartByte конфликтует с обходом — удали/отключи её")
+    return Check("SmartByte", "ok", "не найдена")
+
+
+def check_vpn_services() -> Check:
+    up = _services_upper()
+    if "VPN" in up or "HAPPSERVICE" in up:
+        return Check("VPN-службы", "warn",
+                     "найдены VPN/прокси-службы (Happ и т.п.) — выключи их: могут конфликтовать с обходом")
+    return Check("VPN-службы", "ok", "не найдено")
+
+
+def check_install_path() -> Check:
+    p = str(paths.APP_HOME)
+    if paths.has_cyrillic(p):
+        return Check("Путь установки", "warn",
+                     f"в пути есть кириллица: {p} — перенеси в C:\\FreeConnect")
+    return Check("Путь установки", "ok", p)
+
+
+def check_onedrive_path() -> Check:
+    p = str(paths.APP_HOME).lower()
+    for var in ("OneDrive", "OneDriveConsumer", "OneDriveCommercial"):
+        q = (os.environ.get(var) or "").lower()
+        if q and p.startswith(q):
+            return Check("OneDrive", "fail",
+                         "FreeConnect установлен в папке OneDrive — перенеси его, напр. в C:\\FreeConnect")
+    return Check("OneDrive", "ok", "путь не в OneDrive")
+
+
+def check_secure_dns() -> Check:
+    try:
+        from . import config
+        cfg = config.load()
+        if cfg.get("doh"):
+            return Check("Шифровать DNS (DoH)", "ok", "включено в FreeConnect")
+    except Exception:  # noqa: BLE001
+        pass
+    return Check("Шифровать DNS (DoH)", "warn",
+                 "выключено. Если сайты не открываются, включи «Шифровать DNS» в настройках")
+
+
+_engine_running_flag = False
+
+
+def check_windivert_stale() -> Check:
+    """winws2 не запущен, а служба WinDivert активна → удаляем (как zapret Run Diagnostics)."""
+    try:
+        if _engine_running_flag:
+            return Check("WinDivert", "ok", "winws2 работает — трогать не нужно")
+        code, out = _run(["tasklist", "/FI", "IMAGENAME eq winws2.exe"])
+        if "winws2.exe" in out.lower():
+            return Check("WinDivert", "ok", "winws2 работает — трогать не нужно")
+        code, out = _run(["sc", "query", "WinDivert"])
+        if code != 0:
+            return Check("WinDivert", "ok", "служба не активна")
+        _run(["sc", "stop", "WinDivert"])
+        _run(["sc", "delete", "WinDivert"])
+        code2, out2 = _run(["sc", "query", "WinDivert"])
+        if code2 != 0:
+            return Check("WinDivert", "fixed", "зависшая служба WinDivert удалена")
+        return Check("WinDivert", "warn", "служба WinDivert активна, удалить не удалось")
+    except Exception as e:  # noqa: BLE001
+        return Check("WinDivert", "warn", str(e)[:120])
+
+
+FULL_STEPS: list[tuple[str, Callable[[], Check]]] = [
+    ("Проверка сетевого драйвера", check_bfe),
+    ("Оптимизация TCP", enable_tcp_timestamps),
+    ("Поиск конфликтов", check_conflicts),
+    ("Intel Connectivity", check_intel_connectivity),
+    ("Check Point", check_checkpoint),
+    ("SmartByte", check_smartbyte),
+    ("VPN-службы", check_vpn_services),
+    ("Путь установки", check_install_path),
+    ("OneDrive", check_onedrive_path),
+    ("Шифровать DNS (DoH)", check_secure_dns),
+    ("WinDivert", check_windivert_stale),
+]
+
+
+def run_full(engine_running: bool = False) -> list[Check]:
+    """Полная диагностика по кнопке. Не прерывается на ошибках отдельных проверок."""
+    global _engine_running_flag
+    _engine_running_flag = bool(engine_running)
+    out: list[Check] = []
+    for label, fn in FULL_STEPS:
+        try:
+            c = fn()
+        except Exception as e:  # noqa: BLE001
+            c = Check(label, "warn", str(e)[:120])
+        out.append(c)
+    return out

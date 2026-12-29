@@ -387,7 +387,13 @@
             <span class="se-arrow">›</span>
           </button>
 
-          <button class="btn ghost" id="replayTour" style="width:100%;margin-top:10px">Показать обучение снова</button>
+          <label class="toggle-row">
+            <span>Cloudflare WARP<small class="toggle-sub">бесплатный туннель Cloudflare (регистрируется сам, настраивать ничего не нужно) — пускает весь интернет через WARP, когда обход не справляется</small></span>
+            <span class="switch"><input type="checkbox" id="optWarp"><span class="slider"></span></span>
+          </label>
+
+          <button class="btn ghost" id="runDiagnostics" style="width:100%;margin-top:10px">Запустить диагностику</button>
+          <button class="btn ghost" id="replayTour" style="width:100%;margin-top:8px">Показать обучение снова</button>
           <button class="btn ghost" id="sendLogs" style="width:100%;margin-top:8px">Собрать логи для поддержки</button>
           <div class="settings-note" id="logsNote">winws.exe часто ложно определяется антивирусом — это нормально для обхода блокировок.</div>
           <div class="settings-foot">
@@ -541,6 +547,23 @@
       <div class="vpn-row" style="margin-top:10px">
         <span class="settings-note" id="sitesCount" style="flex:1">Сайтов в списке: 0</span>
         <button class="btn primary small" id="sitesSave">Сохранить</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Окно диагностики (кнопка «Запустить диагностику» в настройках) -->
+<div class="modal" id="diagModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <div class="modal-title">Диагностика</div>
+      <button class="icon-btn" id="closeDiag">✕</button>
+    </div>
+    <div class="modal-body">
+      <div class="settings-note" id="diagNote">Проверяю окружение…</div>
+      <div id="diagList" class="diag-list"></div>
+      <div class="vpn-row" style="margin-top:10px;justify-content:flex-end">
+        <button class="btn primary small" id="diagRun">Повторить</button>
       </div>
     </div>
   </div>

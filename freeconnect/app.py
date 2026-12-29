@@ -756,6 +756,10 @@ class Api:
                 res = self.tg_set_enabled(True)
                 if not res.get("ok"):
                     _log(f"autoconnect tg: {res.get('error', 'не поднялся')}")
+            if self.cfg.get("warp_enabled"):
+                _log("autoconnect: поднимаю WARP")
+                wr = self.warp_set_enabled(True)
+                _log(f"autoconnect warp: ok={wr.get('ok')} err={wr.get('error', '')}")
         except Exception as e:  # noqa: BLE001
             _log(f"diag finish err: {e}")
         p = dict(self._diag_progress)
@@ -1049,6 +1053,7 @@ class Api:
             deadline = time.time() + 6.0
             steps = (("monitors", self._stop_monitors),
                      ("doh", self._stop_doh),
+                     ("warp", self._stop_warp),
                      ("singbox", self.singbox.stop),
                      ("tgproxy", self.tgproxy.stop))
             for name, fn in steps:
@@ -1103,7 +1108,67 @@ class Api:
             "voice_watch": self.cfg.get("voice_watch", False),
             "steam_passthrough": self.cfg.get("steam_passthrough", True),
             "youtube_ws": self.cfg.get("youtube_ws", "ws-disorder"),
+            "warp_enabled": bool(self.cfg.get("warp_enabled", False)),
         }
+
+    # ---- Cloudflare WARP (бесплатный туннель) ----
+    def warp_get_state(self) -> dict:
+        try:
+            from . import warp
+            w = self.cfg.get("warp") or {}
+            return {"enabled": bool(self.cfg.get("warp_enabled", False)),
+                    "running": warp.is_running(),
+                    "registered": bool(w.get("private_key"))}
+        except Exception as e:  # noqa: BLE001
+            return {"enabled": False, "running": False, "error": str(e)}
+
+    def warp_set_enabled(self, on: bool = False) -> dict:
+        """Тумблер WARP в настройках: сам регистрируется в Cloudflare и поднимает sing-box."""
+        try:
+            from . import warp, config as _config
+            if on:
+                w = warp.ensure_config(self.cfg, _log)
+                self.cfg["warp"] = w
+                _config.save(self.cfg)
+                ok, err = warp.start(w, _log)
+                if not ok:
+                    _log(f"warp: {err}")
+                    return {"ok": False, "error": err, "enabled": False,
+                            "running": warp.is_running()}
+                if not warp.probe(8.0):
+                    _log("warp: туннель поднялся, но трафик через WARP не идёт (handshake/UDP режется) — выключаю")
+                    warp.stop()
+                    return {"ok": False, "enabled": False, "running": False,
+                            "error": "WARP не подключился: похоже, провайдер режет WARP (UDP). Обход оставлен как был."}
+                self.cfg["warp_enabled"] = True
+                _log("warp: ВКЛЮЧЁН (весь трафик через Cloudflare WARP)")
+            else:
+                warp.stop()
+                self.cfg["warp_enabled"] = False
+                _log("warp: выключен")
+            _config.save(self.cfg)
+            return {"ok": True, "enabled": bool(self.cfg.get("warp_enabled")),
+                    "running": warp.is_running()}
+        except Exception as e:  # noqa: BLE001
+            _log(f"warp_set_enabled error: {e}")
+            return {"ok": False, "error": str(e)}
+
+    def _stop_warp(self) -> None:
+        from . import warp
+        warp.stop()
+
+    def run_diagnostics_now(self) -> dict:
+        """Кнопка «Запустить диагностику» в настройках: полный отчёт по окружению."""
+        try:
+            from . import diagnostics
+            res = diagnostics.run_full(engine_running=self.engine.is_running())
+            for c in res:
+                _log(f"diag: {c.status:5s} {c.name} — {c.detail}")
+            return {"ok": True, "checks": [{"name": c.name, "status": c.status,
+                                             "detail": c.detail} for c in res]}
+        except Exception as e:  # noqa: BLE001
+            _log(f"run_diagnostics_now error: {e}")
+            return {"ok": False, "error": str(e), "checks": []}
 
     def fakes_get(self) -> dict:
         """Список доступных пакетов-обманок и текущий выбор (для настроек)."""
