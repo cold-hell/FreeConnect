@@ -61,12 +61,18 @@ FRESH_API_URLS = [
     "https://warp-netlify.warp-api.cfd",
 ]
 
+_progress = {"phase": "idle", "detail": ""}
+
 _proc = None
 _logf = None
 
 
 def _log(msg: str) -> None:
     print(msg, flush=True)
+
+
+def progress() -> dict:
+    return dict(_progress)
 
 
 def pool_endpoints(n: int = 10) -> list:
@@ -92,6 +98,7 @@ def fetch_fresh_config(log=_log):
             d = json.loads(urllib.request.urlopen(req, timeout=12).read())
             if d.get("privKey") and d.get("peer_pub") and d.get("client_ipv4"):
                 log("warp: свежий конфиг получен из %s" % u.split("//")[1])
+                _progress.update(phase="fresh", detail="Получен свежий конфиг — пробую…")
                 return {"private_key": d["privKey"], "peer_public_key": d["peer_pub"],
                         "address_v4": d["client_ipv4"], "address_v6": d.get("client_ipv6", ""),
                         "endpoint_ip": "162.159.192.1", "endpoint_port": 4500,
@@ -124,6 +131,7 @@ def _gen_keypair() -> tuple[str, str]:
 
 def register(timeout: float = 30.0) -> dict:
     """Регистрирует новое WARP-устройство, возвращает сохраняемый словарь."""
+    _progress.update(phase="register", detail="Регистрирую устройство в Cloudflare…")
     priv_b64, pub_b64 = _gen_keypair()
     body = {
         "fcm_token": "", "install_id": "", "key": pub_b64, "locale": "en_US",
@@ -296,6 +304,7 @@ def probe(timeout: float = 2.0) -> bool:
 def _try_endpoints(w: dict, endpoints: list, log=_log, window: float = 3.0) -> bool:
     """Перебирает endpoint'ы: запускает mihomo и ждёт warp=on (до window сек на каждый)."""
     for host, port in endpoints:
+        _progress.update(phase="try", detail="Пробую %s:%d…" % (host, port))
         ok, err = _start_once(w, host, port, log)
         if not ok:
             continue
@@ -310,6 +319,7 @@ def _try_endpoints(w: dict, endpoints: list, log=_log, window: float = 3.0) -> b
             time.sleep(0.25)
         if ready:
             log("warp: подключён через %s:%d" % (host, port))
+            _progress.update(phase="connected", detail="Подключено через %s:%d" % (host, port))
             return True
         stop()
         log("warp: %s:%d не ответил — пробую следующий" % (host, port))
@@ -321,12 +331,14 @@ def start(w: dict, log=_log) -> tuple[bool, str]:
     global _proc
     if is_running():
         return True, ""
+    _progress.update(phase="connecting", detail="Подключаюсь к Cloudflare WARP…")
     if _try_endpoints(w, CANDIDATES, log):
         return True, ""
     pool = pool_endpoints(10)
     log("warp: базовые endpoint'ы не ответили — пробую пул генератора (%d шт.)" % len(pool))
     if _try_endpoints(w, pool, log):
         return True, ""
+    _progress.update(phase="failed", detail="WARP не подключился — все endpoint'ы не ответили")
     return False, "WARP не подключился: ни один endpoint не ответил. Обход оставлен как был."
 
 

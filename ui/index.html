@@ -110,6 +110,9 @@
       <div class="vpn-badge" id="tgBadge" title="Telegram идёт через локальный прокси">
         <span class="vpn-badge-dot"></span>Telegram через прокси
       </div>
+      <div class="vpn-badge" id="warpBadge" title="Весь трафик идёт через Cloudflare WARP">
+        <span class="vpn-badge-dot"></span>WARP через Cloudflare
+      </div>
     </div>
   </section>
 
@@ -391,6 +394,7 @@
             <span>Cloudflare WARP<small class="toggle-sub">бесплатный туннель Cloudflare (регистрируется сам, настраивать ничего не нужно) — пускает весь интернет через WARP, когда обход не справляется</small></span>
             <span class="switch"><input type="checkbox" id="optWarp"><span class="slider"></span></span>
           </label>
+          <div class="warp-note" id="warpNote"></div>
 
           <button class="btn ghost" id="runDiagnostics" style="width:100%;margin-top:10px">Запустить диагностику</button>
           <button class="btn ghost" id="replayTour" style="width:100%;margin-top:8px">Показать обучение снова</button>

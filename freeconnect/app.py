@@ -587,6 +587,7 @@ class Api:
             "version": __version__,
             "vpn_on": self.singbox.is_running(),  # для бейджа «Discord через VPN» на главном
             "tg_on": self.tgproxy.is_running(),   # для бейджа «Telegram» на главном
+            "warp_on": self._warp_on(),   # бейдж «WARP» на главной
         }
 
     def _save(self) -> None:
@@ -760,6 +761,8 @@ class Api:
                 _log("autoconnect: поднимаю WARP")
                 wr = self.warp_set_enabled(True)
                 _log(f"autoconnect warp: ok={wr.get('ok')} err={wr.get('error', '')}")
+                if wr.get("ok"):
+                    self._push("onExternalState", self._state())
         except Exception as e:  # noqa: BLE001
             _log(f"diag finish err: {e}")
         p = dict(self._diag_progress)
@@ -1118,6 +1121,7 @@ class Api:
             w = self.cfg.get("warp") or {}
             return {"enabled": bool(self.cfg.get("warp_enabled", False)),
                     "running": warp.is_running(),
+                    "progress": warp.progress(),
                     "registered": bool(w.get("private_key"))}
         except Exception as e:  # noqa: BLE001
             return {"enabled": False, "running": False, "error": str(e)}
@@ -1161,6 +1165,13 @@ class Api:
         except Exception as e:  # noqa: BLE001
             _log(f"warp_set_enabled error: {e}")
             return {"ok": False, "error": str(e)}
+
+    def _warp_on(self) -> bool:
+        try:
+            from . import warp
+            return bool(self.cfg.get("warp_enabled")) and warp.is_running()
+        except Exception:  # noqa: BLE001
+            return False
 
     def _stop_warp(self) -> None:
         from . import warp

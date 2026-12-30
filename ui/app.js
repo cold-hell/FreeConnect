@@ -221,6 +221,7 @@ function renderPower(){
   // Бейдж «Discord через VPN» синхронизируем с реальным состоянием туннеля.
   if(typeof vpnSetBadge==="function") vpnSetBadge(!!state.vpn_on);
   if(typeof tgSetBadge==="function") tgSetBadge(!!state.tg_on);
+  if(typeof warpSetBadge==="function") warpSetBadge(!!state.warp_on);
 }
 
 let statusBusy=false;
@@ -575,14 +576,37 @@ async function loadSettings(){
   }catch(e){}
 }
 // --- Cloudflare WARP: тумблер в настройках (регистрация и туннель — автоматически) ---
+function warpSetNote(text, busy){
+  const n=$("#warpNote"); if(!n) return;
+  n.textContent=text||"";
+  n.classList.toggle("busy", !!busy);
+  n.classList.toggle("show", !!text);
+}
+function warpSetBadge(on){
+  const b=$("#warpBadge"); if(b) b.classList.toggle("show", !!on);
+  if(typeof badgesSync==="function") badgesSync();
+}
 if($("#optWarp")) $("#optWarp").onchange=async(e)=>{
   const el=e.target; el.disabled=true;
+  const want=el.checked;
+  let timer=null;
   try{
-    toast(el.checked?"Подключаю Cloudflare WARP…":"Выключаю WARP…","ok");
-    const r=await api().warp_set_enabled(el.checked);
-    if(r && r.ok===false){ el.checked=!el.checked; toast(r.error||"WARP не поднялся","warn"); }
-    else toast(el.checked?"WARP включён — трафик идёт через Cloudflare":"WARP выключен","ok");
-  }catch(err){ el.checked=!el.checked; toast("Ошибка WARP","warn"); }
+    warpSetNote(want?"Подключаю Cloudflare WARP…":"Выключаю WARP…", want);
+    toast(want?"Подключаю Cloudflare WARP…":"Выключаю WARP…","ok");
+    if(want){
+      timer=setInterval(async()=>{
+        try{ const st=await api().warp_get_state(); if(st && st.progress && st.progress.detail) warpSetNote(st.progress.detail, true); }catch(err){}
+      }, 400);
+    }
+    const r=await api().warp_set_enabled(want);
+    if(timer){ clearInterval(timer); timer=null; }
+    if(r && r.ok===false){ el.checked=!want; warpSetNote(r.error||"WARP не поднялся", false); toast(r.error||"WARP не поднялся","warn"); }
+    else{
+      warpSetNote(want?"Подключено — весь трафик идёт через Cloudflare WARP":"WARP выключен", false);
+      toast(want?"WARP включён — трафик идёт через Cloudflare":"WARP выключен","ok");
+      try{ state=await api().get_state(); renderPower(); }catch(err){}
+    }
+  }catch(err){ if(timer) clearInterval(timer); el.checked=!want; warpSetNote("Ошибка WARP", false); toast("Ошибка WARP","warn"); }
   el.disabled=false;
 };
 // --- Диагностика окружения: кнопка в настройках ---
