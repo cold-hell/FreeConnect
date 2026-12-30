@@ -1134,11 +1134,11 @@ class Api:
                 w = warp.ensure_config(self.cfg, _log)
                 self.cfg["warp"] = w
                 _config.save(self.cfg)
+                # Обход (winws) нужен для прохождения AmneziaWG-хендшейка WARP.
+                if not self.enabled or not self.engine.is_running():
+                    _log("warp: обход выключен — включаю его перед WARP")
+                    self.enable()
                 ok, err = warp.start(w, _log)
-                if not ok:
-                    _log(f"warp: {err}")
-                    return {"ok": False, "error": err, "enabled": False,
-                            "running": warp.is_running()}
                 if not ok:
                     # Автообновление: свежий конфиг из API генератора WARP (как на сайте)
                     _log("warp: свой конфиг не сработал — беру свежий из API генератора")
@@ -1148,6 +1148,10 @@ class Api:
                         if ok:
                             self.cfg["warp"] = fw
                             _log("warp: переключился на свежий конфиг")
+                if not ok:
+                    _log(f"warp: {err}")
+                    return {"ok": False, "error": err, "enabled": False,
+                            "running": warp.is_running()}
                 if not warp.probe(8.0):
                     _log("warp: туннель поднялся, но трафик через WARP не идёт (handshake/UDP режется) — выключаю")
                     warp.stop()
