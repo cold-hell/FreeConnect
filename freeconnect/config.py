@@ -73,6 +73,8 @@ DEFAULTS: dict[str, Any] = {
     "tg_core_version": "",  # версия вендоренного ядра, которая реально работает
     "tg_core_latest": "",   # последний тег ядра, увиденный на GitHub (для подсказки в UI)
     "tg_core_checked_at": 0,  # unixtime последней проверки обновления ядра
+    "warp_enabled": False,   # Cloudflare WARP (AmneziaWG через mihomo) — тумблер в настройках
+    "warp": None,             # конфиг WARP: ключи/адрес (регистрируется автоматически)
 }
 
 

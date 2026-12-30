@@ -22,6 +22,7 @@ import os
 import subprocess
 import sys
 import time
+import random
 import urllib.request
 
 from . import paths
@@ -42,12 +43,62 @@ CANDIDATES = [
     ("162.159.195.1", 4500),
 ]
 
+# Пул endpoint'ов как у генератора (префиксы x порты) — используется, если базовые не ответили.
+PREFIXES = ["162.159.192.", "162.159.195.", "8.6.112.", "8.34.70.", "8.34.146.", "8.35.211.",
+            "8.39.125.", "8.39.204.", "8.39.214.", "8.47.69.",
+            "188.114.96.", "188.114.97.", "188.114.98.", "188.114.99."]
+PORTS = [500, 854, 859, 864, 878, 880, 890, 891, 894, 903, 908, 928, 934, 939, 942, 943, 945, 946,
+         955, 968, 987, 988, 1002, 1010, 1014, 1018, 1070, 1074, 1180, 1387, 1701, 1843, 2371, 2408,
+         2506, 3138, 3476, 3581, 3854, 4177, 4198, 4233, 4500, 5279, 5956, 7103, 7152, 7156, 7281,
+         7559, 8319, 8742, 8854, 8886]
+
+# API генератора warp-generation-config.github.io: отдаёт свежие ключи WARP.
+FRESH_API_URLS = [
+    "https://warp-workers.warp-api.cfd",
+    "https://warp-sub.warp-api.cfd",
+    "https://warp-vercel-chi.warp-api.cfd",
+    "https://warp-vercel-murex.warp-api.cfd",
+    "https://warp-netlify.warp-api.cfd",
+]
+
 _proc = None
 _logf = None
 
 
 def _log(msg: str) -> None:
     print(msg, flush=True)
+
+
+def pool_endpoints(n: int = 10) -> list:
+    """Случайные endpoint'ы из пула генератора (префикс + случайный последний октет 1-10, порт из списка)."""
+    out, seen = [], set(CANDIDATES)
+    guard = 0
+    while len(out) < n and guard < 500:
+        guard += 1
+        host = random.choice(PREFIXES) + str(random.randint(1, 10))
+        port = random.choice(PORTS)
+        if (host, port) in seen:
+            continue
+        seen.add((host, port))
+        out.append((host, port))
+    return out
+
+
+def fetch_fresh_config(log=_log):
+    """Свежий конфиг WARP из API генератора (как кнопка генерации на сайте). None — не вышло."""
+    for u in FRESH_API_URLS:
+        try:
+            req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0", "X-Client": "WARP"})
+            d = json.loads(urllib.request.urlopen(req, timeout=12).read())
+            if d.get("privKey") and d.get("peer_pub") and d.get("client_ipv4"):
+                log("warp: свежий конфиг получен из %s" % u.split("//")[1])
+                return {"private_key": d["privKey"], "peer_public_key": d["peer_pub"],
+                        "address_v4": d["client_ipv4"], "address_v6": d.get("client_ipv6", ""),
+                        "endpoint_ip": "162.159.192.1", "endpoint_port": 4500,
+                        "created": int(time.time()), "fresh_from": u}
+        except Exception:  # noqa: BLE001
+            continue
+    return None
 
 
 def _headers(token: str | None = None) -> dict:
@@ -242,35 +293,41 @@ def probe(timeout: float = 2.0) -> bool:
         return False
 
 
-def start(w: dict, log=_log) -> tuple[bool, str]:
-    """Запускает mihomo с AmneziaWG-WARP, перебирая endpoint'ы до рабочего."""
-    global _proc
-    if is_running():
-        return True, ""
-    last_err = ""
-    for host, port in CANDIDATES:
+def _try_endpoints(w: dict, endpoints: list, log=_log, window: float = 3.0) -> bool:
+    """Перебирает endpoint'ы: запускает mihomo и ждёт warp=on (до window сек на каждый)."""
+    for host, port in endpoints:
         ok, err = _start_once(w, host, port, log)
         if not ok:
-            last_err = err
             continue
-        # ждём до ~8 с: поднялся ли TUN-туннель и пошёл ли трафик
         t0 = time.time()
         ready = False
-        while time.time() - t0 < 8.0:
+        while time.time() - t0 < window:
             if not is_running():
                 break
             if probe(1.5):
                 ready = True
                 break
-            time.sleep(0.4)
+            time.sleep(0.25)
         if ready:
             log("warp: подключён через %s:%d" % (host, port))
-            return True, ""
+            return True
         stop()
-        last_err = "WARP не ответил на %s:%d" % (host, port)
-        log("warp: %s — пробую следующий" % last_err)
-    return False, (last_err or "WARP не подключился") + \
-        ". Похоже, провайдер блокирует WARP. Обход оставлен как был."
+        log("warp: %s:%d не ответил — пробую следующий" % (host, port))
+    return False
+
+
+def start(w: dict, log=_log) -> tuple[bool, str]:
+    """Запускает mihomo (AmneziaWG-WARP): базовые endpoint'ы, затем пул генератора."""
+    global _proc
+    if is_running():
+        return True, ""
+    if _try_endpoints(w, CANDIDATES, log):
+        return True, ""
+    pool = pool_endpoints(10)
+    log("warp: базовые endpoint'ы не ответили — пробую пул генератора (%d шт.)" % len(pool))
+    if _try_endpoints(w, pool, log):
+        return True, ""
+    return False, "WARP не подключился: ни один endpoint не ответил. Обход оставлен как был."
 
 
 def stop() -> None:

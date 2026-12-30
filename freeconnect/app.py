@@ -1135,6 +1135,15 @@ class Api:
                     _log(f"warp: {err}")
                     return {"ok": False, "error": err, "enabled": False,
                             "running": warp.is_running()}
+                if not ok:
+                    # Автообновление: свежий конфиг из API генератора WARP (как на сайте)
+                    _log("warp: свой конфиг не сработал — беру свежий из API генератора")
+                    fw = warp.fetch_fresh_config(_log)
+                    if fw:
+                        ok, err = warp.start(fw, _log)
+                        if ok:
+                            self.cfg["warp"] = fw
+                            _log("warp: переключился на свежий конфиг")
                 if not warp.probe(8.0):
                     _log("warp: туннель поднялся, но трафик через WARP не идёт (handshake/UDP режется) — выключаю")
                     warp.stop()
